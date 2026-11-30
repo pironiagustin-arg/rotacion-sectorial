@@ -94,6 +94,9 @@
       <input type="range" id="frameSlider" min="0" max="100" value="100" />
       <span class="frame-date" id="frameDate"></span>
     </div>
+    <div id="flow" style="margin-top:10px;font-size:13px;line-height:1.7"></div>
+    <div style="display:none">
+    </div>
 
     <div class="quad-legend">
       <span><span class="sw" style="background:#2F9E44"></span><b>Líder</b>: fuerte y ganando impulso</span>
@@ -281,7 +284,26 @@ function renderChart(datasets) {
   });
 }
 
+// Rotación del flujo: qué sectores cambiaron de cuadrante en el período de la cola y hacia dónde va el dinero
+function renderFlow(idx) {
+  const el = document.getElementById('flow'); if (!el || !fullData) return;
+  const ORD = { lagging: 0, improving: 1, leading: 2, weakening: 3 };
+  const ups = [], downs = [], inflow = [], outflow = [];
+  for (const sym of Object.keys(fullData)) {
+    const S = fullData[sym]; if (!S || S.length < 2) continue;
+    const e = idx == null ? S.length - 1 : Math.min(idx, S.length - 1), b = Math.max(0, e - TAIL + 1);
+    const q0 = quadInfo(S[b].x, S[b].y), q1 = quadInfo(S[e].x, S[e].y);
+    const dx = S[e].x - S[b].x, dy = S[e].y - S[b].y;
+    if (q0.key !== q1.key) { const good = (q0.key === 'lagging' && q1.key === 'improving') || (q0.key === 'improving' && q1.key === 'leading') || (q0.key === 'weakening' && q1.key === 'leading') || (q0.key === 'lagging' && q1.key === 'leading');
+      (good ? ups : downs).push(`<b style="color:${q1.color}">${sym}</b> ${q0.label} → <b style="color:${q1.color}">${q1.label}</b>`); }
+    if (dx > 0 && dy > 0) inflow.push(sym); else if (dx < 0 && dy < 0) outflow.push(sym);
+  }
+  el.innerHTML = `<div><b>Flujo en el período de la cola:</b> ${inflow.length ? `<span style="color:#4ade80">entra dinero en ${inflow.join(', ')}</span>` : ''}${inflow.length && outflow.length ? ' · ' : ''}${outflow.length ? `<span style="color:#f87171">sale de ${outflow.join(', ')}</span>` : ''}${!inflow.length && !outflow.length ? '<span class="muted">sin movimientos claros</span>' : ''}</div>
+    ${ups.length ? `<div>▲ ${ups.join(' · ')}</div>` : ''}${downs.length ? `<div>▼ ${downs.join(' · ')}</div>` : ''}
+    <div class="muted" style="font-size:12px">"Entra dinero" = gana fuerza relativa y momentum a la vez (se mueve hacia arriba y a la derecha). La rotación gira en sentido horario: Mejorando → Líder → Debilitándose → Rezagado.</div>`;
+}
 function renderStatic() {
+  renderFlow(null);
   renderChart(datasetsForFrame(null));
   document.getElementById('frameDate').textContent = '';
 }
@@ -291,7 +313,7 @@ function maxFrames() {
 }
 
 function renderFrame(idx) {
-  frameIndex = idx;
+  frameIndex = idx; renderFlow(idx);
   renderChart(datasetsForFrame(idx));
   const anySeries = Object.values(fullData).find(s => s.length > idx);
   const t = anySeries ? anySeries[Math.min(idx, anySeries.length - 1)].t : null;

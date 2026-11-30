@@ -5,7 +5,7 @@ import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { UNIVERSE } = await import(pathToFileURL(path.join(ROOT, "lib/universe.js")).href);
-const { techScore, coilSetup, strategy } = await import(pathToFileURL(path.join(ROOT, "lib/tech.js")).href);
+const { techScore, coilSetup, strategy, alerts } = await import(pathToFileURL(path.join(ROOT, "lib/tech.js")).href);
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const syms = [...new Set(UNIVERSE.filter((r) => r[3] !== "AR" && !/\./.test(r[0]) && !/^\^/.test(r[0])).map((r) => r[0]))];
 async function chart(s, bust = false) {
@@ -75,6 +75,10 @@ fs.writeFileSync(path.join(ROOT, "data", "breadth.json"), JSON.stringify(out));
 // ---------- Ranking técnico por acción y fuerza relativa de sectores/subsectores ----------
 const spyKeys = [...spy.keys()];
 const tOf = (m) => { const k = [...m.keys()].filter((d) => spy.has(d)); return techScore(k.map((d) => m.get(d)), k.map((d) => spy.get(d))); };
+const barsOf = (m) => { const k = [...m.bars.keys()].filter((d) => spy.has(d)), b = k.map((d) => m.bars.get(d)); return { d: k, h: b.map((x) => x[0]), l: b.map((x) => x[1]), c: b.map((x) => x[2]), v: b.map((x) => x[3]) }; };
+const aOf = (m) => { try { return m?.bars ? alerts(barsOf(m)) : null; } catch { return null; } };
+// fuerza relativa de hace un mes (para mostrar si el RS rating sube o baja)
+const rsPrevOf = (m) => { const k = [...m.keys()].filter((d) => spy.has(d)).slice(0, -21); return techScore(k.map((d) => m.get(d)), k.map((d) => spy.get(d)))?.rsDiff ?? null; };
 const sOf = (m) => { if (!m?.bars) return null; const k = [...m.bars.keys()].filter((d) => spy.has(d)), b = k.map((d) => m.bars.get(d));
   return strategy({ d: k, h: b.map((x) => x[0]), l: b.map((x) => x[1]), c: b.map((x) => x[2]), v: b.map((x) => x[3]) }, k.map((d) => spy.get(d))); };
 const META = new Map(UNIVERSE.map((r) => [r[0], r]));
@@ -86,13 +90,31 @@ syms.forEach((s, i) => { const m = series[i]; if (!m || m.size < 260) return;
   // Sin la última rueda aun después de reintentar: si le falta 1 sola rueda se usa igual (mejor que dejarla afuera); más vieja, se excluye
   const lk = [...m.keys()].at(-1); if (lk !== lastDay) { stale++; if (spyKeys.indexOf(lk) < spyKeys.length - 2) return; } // sin la última rueda: el dato estaría viejo
   const t = tOf(m); if (!t) return; const v = [...m.values()];
-  rows.push({ s, n: META.get(s)?.[1] || s, sec: META.get(s)?.[2], ced: META.get(s)?.[5] || null, score: t.score, trend: t.trend, rs: t.rs, impr: t.impr, contr: t.contr, setup: t.setup, quad: t.quad, rs3w: t.rs3w, rs1m: t.rs1m, rs3m: t.rs3m, rsHi: t.rsHi, ext: t.ext, rsi: t.rsi, e200: t.e200, s50: t.s50, pos: t.pos, d1: ch(v, 1), w1: ch(v, 5), m1: ch(v, 21), m3: ch(v, 63), rsDiff: t.rsDiff, coil: m.ohlc ? coilSetup(m.ohlc) : null, st: sOf(m) }); });
+  rows.push({ s, n: META.get(s)?.[1] || s, sec: META.get(s)?.[2], ced: META.get(s)?.[5] || null, score: t.score, trend: t.trend, rs: t.rs, impr: t.impr, contr: t.contr, setup: t.setup, quad: t.quad, rs3w: t.rs3w, rs1m: t.rs1m, rs3m: t.rs3m, rsHi: t.rsHi, ext: t.ext, rsi: t.rsi, e200: t.e200, s50: t.s50, pos: t.pos, d1: ch(v, 1), w1: ch(v, 5), m1: ch(v, 21), m3: ch(v, 63), rsDiff: t.rsDiff, coil: m.ohlc ? coilSetup(m.ohlc) : null, st: sOf(m), al: aOf(m), rsPrev: rsPrevOf(m) }); });
 const eRows = [];
-etfs.forEach((e, i) => { const m = etfSeries[i]; if (!m || m.size < 260) return; const t = tOf(m); const st = sOf(m); if (t) eRows.push({ s: e, trendD: st?.pillars.trendD, trendW: st?.pillars.trendW, rsDiff: t.rsDiff, score: t.score, rsi: t.rsi, e200: t.e200, quad: t.quad, rs3w: t.rs3w, rs1m: t.rs1m, rs3m: t.rs3m, rsHi: t.rsHi }); });
+etfs.forEach((e, i) => { const m = etfSeries[i]; if (!m || m.size < 260) return; const t = tOf(m); const st = sOf(m); if (t) eRows.push({ s: e, al: aOf(m), rsPrev: rsPrevOf(m), trendD: st?.pillars.trendD, trendW: st?.pillars.trendW, rsDiff: t.rsDiff, score: t.score, rsi: t.rsi, e200: t.e200, quad: t.quad, rs3w: t.rs3w, rs1m: t.rs1m, rs3m: t.rs3m, rsHi: t.rsHi }); });
 // RS rating 1-99: percentil del rendimiento ponderado. Acciones contra acciones; ETF de sectores/subsectores contra ETF
 // (antes se mezclaban: un ETF diversificado nunca puede llegar a los extremos de una acción individual).
 const pctl = (arr) => [...arr].sort((a, b) => a.rsDiff - b.rsDiff).forEach((r, i, a) => (r.rsr = Math.max(1, Math.round(((i + 1) / a.length) * 99))));
 pctl(rows); pctl(eRows);
+// RS rating de hace un mes con la misma escala, para ver si mejora (+) o empeora (−)
+const pctlPrev = (arr) => { const xs = arr.filter((r) => r.rsPrev != null).map((r) => r.rsPrev).sort((a, b) => a - b); for (const r of arr) if (r.rsPrev != null) { const i = xs.findIndex((x) => x >= r.rsPrev); r.rsrChg = r.rsr - Math.max(1, Math.round(((i + 1) / xs.length) * 99)); } };
+pctlPrev(rows); pctlPrev(eRows); for (const r of [...rows, ...eRows]) delete r.rsPrev;
+// Short interest (FINRA, vía Yahoo): % del float vendido en corto, días para cubrir y cambio vs el mes anterior
+try {
+  const r0 = await fetch("https://fc.yahoo.com", { headers: { "User-Agent": UA }, redirect: "manual" });
+  const cookie = (r0.headers.get("set-cookie") || "").split(";")[0];
+  const crumb = (await (await fetch("https://query1.finance.yahoo.com/v1/test/getcrumb", { headers: { "User-Agent": UA, Cookie: cookie } })).text()).trim();
+  if (!crumb || crumb.includes("<")) throw new Error("sin crumb");
+  let got = 0;
+  for (let k = 0; k < rows.length; k += 8) await Promise.all(rows.slice(k, k + 8).map(async (r) => {
+    try { const j = await fetch(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(r.s)}?modules=defaultKeyStatistics&crumb=${encodeURIComponent(crumb)}`, { headers: { "User-Agent": UA, Cookie: cookie } }).then((x) => x.json());
+      const ks = j?.quoteSummary?.result?.[0]?.defaultKeyStatistics; const pf = ks?.shortPercentOfFloat?.raw; if (pf == null) return;
+      const sh = ks.sharesShort?.raw, pr = ks.sharesShortPriorMonth?.raw;
+      r.short = { pct: +(pf * 100).toFixed(1), days: ks.shortRatio?.raw ?? null, chg: sh && pr ? +((sh / pr - 1) * 100).toFixed(0) : null, date: ks.dateShortInterest?.raw ? new Date(ks.dateShortInterest.raw * 1000).toISOString().slice(0, 10) : null }; got++;
+    } catch {} }));
+  console.log(`Short interest: ${got} acciones`);
+} catch (e) { console.log("::warning::Short interest no disponible: " + e.message); }
 const by = new Map(eRows.map((r) => [r.s, r]));
 const sectors = Object.entries(SECT).filter(([e]) => by.has(e)).map(([e, k]) => ({ etf: e, sec: k, ...by.get(e), subs: (SUB[e] || []).filter(([x]) => by.has(x)).map(([x, l]) => ({ etf: x, l, ...by.get(x) })) })).sort((a, b) => b.rs3w - a.rs3w);
 // Próximos balances de TODO el universo (no solo las grandes), para el criterio "sin balance en 7 días"

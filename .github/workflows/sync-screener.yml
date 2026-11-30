@@ -42,6 +42,7 @@ jobs:
           node scripts/compute.mjs picks
           node scripts/rrg-live.mjs || echo "::warning::seguimiento de alertas RRG falló"
           node scripts/breadth.mjs || echo "::warning::amplitud del universo falló"
+          node scripts/insiders.mjs || echo "::warning::insiders (Form 4) falló"
       - name: Guardar resultados en el repo
         run: |
           git config user.name "sync-bot"

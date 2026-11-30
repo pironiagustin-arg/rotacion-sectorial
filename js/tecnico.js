@@ -201,10 +201,66 @@ function renderSig() {
   if ($("sgWait")) $("sgWait").onclick = () => { D.showWait = !D.showWait; renderSig(); };
 }
 
+// =====================================================================================================
+// ALERTAS TÉCNICAS: diario (EMA200, MACD, posibles squeezes) y semanal (EMA200, RSI vs SMA14, MACD)
+// =====================================================================================================
+D.alTf = loadLocal("tec_al_tf", "d"); D.alSel = { ema: "bounce", macd: "up", rsi: "up", sq: "tech" }; D.alOpen = {};
+function alItems() {
+  const etfs = []; for (const x of D.tech.sectors) { etfs.push({ ...x, s: x.etf, n: SEC_NAME[x.sec] }); for (const u of x.subs || []) etfs.push({ ...u, s: u.etf, n: u.l }); }
+  return [...D.tech.rows, ...etfs].filter((r) => r.al);
+}
+const agoTxt = (k, tf) => (tf === "w" ? (k === 0 ? "esta sem." : k === 1 ? "sem. pasada" : `hace ${k} sem.`) : k === 0 ? "hoy" : k === 1 ? "ayer" : `${k}d`);
+const longAgo = (bars, tf) => { if (bars == null) return tf === "w" ? "primera en 4 años" : "primera en 1 año+"; const d = tf === "w" ? bars * 5 : bars; return d < 10 ? `${d}d` : d < 42 ? `${Math.round(d / 5)}s` : d < 252 ? `${Math.round(d / 21)}m` : `${nf(1).format(d / 252)}a`; };
+const rsCell = (r) => { const v = r.rsr ?? 0, c = v >= 70 ? "#22c55e" : v >= 40 ? "#f59e0b" : "#ef4444"; return `<span class="mb" title="RS rating 1-99${ok(r.rsrChg) ? ` · ${r.rsrChg >= 0 ? "+" : ""}${r.rsrChg} vs hace un mes` : ""}"><i><u style="width:${v}%;background:${c}"></u></i><b style="color:${c}">${r.rsr ?? "—"}</b>${ok(r.rsrChg) ? `<small class="${r.rsrChg >= 0 ? "pos" : "neg"}">${r.rsrChg >= 0 ? "+" : ""}${r.rsrChg}</small>` : ""}</span>`; };
+const tkCellA = (r) => `<span class="tr-tk">${logo(r.s, r.ced || r.s, 18)}${tkOf(r)}</span>`;
+function alCard(id, title, sub, chips, cols, rows, rowHtml, full = false) {
+  const open = D.alOpen[id], show = open ? rows : rows.slice(0, 6);
+  return `<div class="al-c ${full ? "full" : ""}" data-al="${id}"><h5>${title}<small>${sub}</small></h5><div class="al-ch">${chips.map(([k, l, dn]) => `<button data-ac="${id}:${k}" class="${D.alSel[id.replace(/^w/, "")] === k ? "on" + (dn ? " dn" : "") : ""}">${l}</button>`).join("")}</div>
+    ${rows.length ? `<table class="tr-t al-t"><thead><tr>${cols.map((c) => `<th${c[1] ? ` title="${esc(c[1])}"` : ""}${c[2] ? ' class="l"' : ""}>${c[0]}</th>`).join("")}</tr></thead><tbody>${show.map(rowHtml).join("")}</tbody></table>${!open && rows.length > 6 ? `<button class="hm-back" data-am="${id}" style="display:block;margin:8px auto 0">+${rows.length - 6} más ↓</button>` : ""}` : '<div class="dim" style="font-size:12.5px;padding:6px 0">Ninguna hoy.</div>'}</div>`;
+}
+function renderAlerts() {
+  const tf = D.alTf, A = alItems(), sel = D.alSel;
+  $("alTf").innerHTML = [["d", "Diario"], ["w", "Semanal"]].map(([k, l]) => `<button data-tf="${k}" class="${k === tf ? "on" : ""}">${l}</button>`).join("");
+  $("alTf").querySelectorAll("[data-tf]").forEach((b) => (b.onclick = () => { D.alTf = b.dataset.tf; saveLocal("tec_al_tf", D.alTf); renderAlerts(); }));
+  const ev = (r, k) => r.al?.[tf]?.[k];
+  const byRs = (a, b) => (b.rsr ?? 0) - (a.rsr ?? 0);
+  // EMA200
+  const E = A.filter((r) => ev(r, "ema")?.type === sel.ema).sort((a, b) => ev(a, "ema").ago - ev(b, "ema").ago || byRs(a, b));
+  const ema = alCard((tf === "w" ? "w" : "") + "ema", tf === "w" ? "EMA200 semanal: rebote / cruce" : "EMA200: rebote / cruce", tf === "w" ? "últimas 2 semanas" : "últimas 5 ruedas", [["bounce", "Rebote"], ["cross", "Cruce al alza"]],
+    [["Ticker", "", true], ["Contacto", "Cuándo tocó o cruzó la EMA200"], ["Clímax", "Volumen ese día/semana vs su promedio: más de 1,5x = participación fuerte"], ["RS", "Fuerza relativa 1-99 y cambio vs hace un mes"], ["Última vez", "Cuánto hacía que no pasaba lo mismo: cuanto más, más relevante"]], E,
+    (r) => { const x = ev(r, "ema"), cl = Math.min(1, x.climax / 3); return `<tr data-sym="${esc(r.s)}"><td class="l">${tkCellA(r)}</td><td><span class="ag ${x.ago === 0 ? "now" : ""}">${agoTxt(x.ago, tf)}</span></td><td><span class="mb"><i><u style="width:${cl * 100}%;background:#3b82f6"></u></i><b class="${x.climax >= 1.5 ? "pos" : ""}">×${nf(1).format(x.climax)}</b></span></td><td>${rsCell(r)}</td><td class="dim">${longAgo(x.prevAgo, tf)}</td></tr>`; });
+  // MACD
+  const M = A.filter((r) => ev(r, "macd")?.type === sel.macd).sort((a, b) => ev(a, "macd").ago - ev(b, "macd").ago || byRs(a, b));
+  const mac = alCard((tf === "w" ? "w" : "") + "macd", tf === "w" ? "MACD semanal: cruces" : "MACD: cruces", tf === "w" ? "últimas 3 semanas" : "últimas 3 ruedas", [["up", "▲ Alcista bajo cero"], ["down", "▼ Bajista sobre cero", true]],
+    [["Ticker", "", true], ["MACD vs señal", "Valor del MACD y de su línea de señal (ya la cruzó)"], ["Cruzó hace", ""], ["RS", "Fuerza relativa 1-99"]], M,
+    (r) => { const x = ev(r, "macd"); return `<tr data-sym="${esc(r.s)}"><td class="l">${tkCellA(r)}</td><td><b class="${x.macd >= 0 ? "pos" : "neg"}">${nf(2).format(x.macd)}</b> <span class="dim">vs ${nf(2).format(x.sig)}</span></td><td><span class="ag ${x.ago === 0 ? "now" : ""}">${agoTxt(x.ago, tf)}</span></td><td>${rsCell(r)}</td></tr>`; });
+  let html;
+  if (tf === "d") {
+    // Posibles short squeezes
+    const S = D.tech.rows.filter((r) => r.short && r.short.pct >= 15 && (r.short.days ?? 0) >= 4 && (sel.sq === "all" || (r.st?.nOk ?? 0) >= 3 || (r.al?.fromHi ?? -100) > -10)).sort((a, b) => b.short.pct - a.short.pct);
+    const sd = D.tech.rows.find((r) => r.short?.date)?.short.date;
+    const sq = alCard("sq", "Posibles short squeezes", `más de 15% del float en corto y 4+ días para cubrir${sd ? ` · dato FINRA al ${sd.slice(8)}/${sd.slice(5, 7)}` : ""}`, [["tech", "Técnica a favor"], ["all", "Todas"]],
+      [["Ticker", "", true], ["Short", "% de las acciones disponibles vendidas en corto"], ["Días", "Días para cubrir: cuántos días de volumen promedio necesitan los cortos para recomprar"], ["Vs ant.", "Cambio del short interest vs el dato anterior (bajando = los cortos ya empiezan a cubrir)"], ["Dist. máx 52s", "Distancia al máximo de 52 semanas"], ["Condiciones", "Cuántas de las 5 condiciones de la estrategia cumple"], ["RS", "Fuerza relativa 1-99"]], S,
+      (r) => `<tr data-sym="${esc(r.s)}"><td class="l">${tkCellA(r)}</td><td class="neg"><b>${nf(1).format(r.short.pct)}%</b></td><td>${nf(1).format(r.short.days)}</td><td class="${(r.short.chg ?? 0) <= 0 ? "pos" : "neg"}">${ok(r.short.chg) ? `${r.short.chg <= 0 ? "▼" : "▲"} ${Math.abs(r.short.chg)}%` : "—"}</td><td>${pt(r.al?.fromHi)}</td><td>${r.st?.nOk ?? "—"}/5</td><td>${rsCell(r)}</td></tr>`, true);
+    html = `<div class="al-g">${ema}${mac}${sq}</div>`;
+  } else {
+    const R = A.filter((r) => ev(r, "rsi")?.type === sel.rsi).sort((a, b) => ev(a, "rsi").ago - ev(b, "rsi").ago || byRs(a, b));
+    const rsi = alCard("wrsi", "RSI semanal: cruce de su media de 14", "últimas 2 semanas", [["up", "▲ Cruce alcista"], ["down", "▼ Cruce bajista", true]],
+      [["Ticker", "", true], ["RSI vs SMA14", "RSI semanal y su media de 14 semanas"], ["Cruzó", ""], ["RS", "Fuerza relativa 1-99"]], R,
+      (r) => { const x = ev(r, "rsi"); return `<tr data-sym="${esc(r.s)}"><td class="l">${tkCellA(r)}</td><td><b class="${x.rsi >= 50 ? "pos" : ""}">${nf(1).format(x.rsi)}</b> <span class="dim">vs ${nf(1).format(x.sma)}</span></td><td><span class="ag ${x.ago === 0 ? "now" : ""}">${agoTxt(x.ago, "w")}</span></td><td>${rsCell(r)}</td></tr>`; });
+    html = `<div class="al-g">${ema}${rsi}${mac.replace('class="al-c ', 'class="al-c full ')}</div>`;
+  }
+  $("alerts").className = ""; $("alerts").innerHTML = `<div class="tr-int">Alertas para <b>revisar</b>, no señales de compra por sí solas: confirmalas con las 5 condiciones de arriba. ${tf === "d" ? "Gráfico diario." : "Gráfico semanal: señales más lentas pero más fuertes."}</div>${html}`;
+  $("alerts").querySelectorAll("[data-ac]").forEach((b) => (b.onclick = () => { const [id, k] = b.dataset.ac.split(":"); D.alSel[id.replace(/^w/, "")] = k; renderAlerts(); }));
+  $("alerts").querySelectorAll("[data-am]").forEach((b) => (b.onclick = () => { D.alOpen[b.dataset.am] = true; renderAlerts(); }));
+  $("alerts").querySelectorAll("tr[data-sym]").forEach((x) => (x.onclick = () => { if (!D.tech.rows.some((r) => r.s === x.dataset.sym)) return; location.href = "/empresa.html?s=" + encodeURIComponent(x.dataset.sym); }));
+}
+
 mountHelp({
+  alerts: "<b>Cómo leer las alertas</b> (son avisos para mirar el gráfico, la compra se decide con las 5 condiciones de arriba):<br><b>EMA200 rebote</b>: venía arriba de la media de 200, la tocó y siguió arriba = la tendencia larga aguantó (soporte). <b>Cruce al alza</b>: pasó de abajo a arriba de la EMA200 = posible inicio de tendencia. <b>Clímax</b> = volumen de ese día vs su promedio (más de 1,5x confirma). <b>Última vez</b>: cuánto hacía que no pasaba (cuanto más, más importante).<br><b>MACD alcista bajo cero</b>: el impulso gira al alza desde zona débil (giro temprano). <b>Bajista sobre cero</b>: el impulso se frena desde zona fuerte (cuidado si la tenés).<br><b>RSI semanal cruzando su media de 14</b>: cambio de impulso en el gráfico semanal.<br><b>Short squeeze</b>: muchas acciones vendidas en corto (más de 15%) y varios días para cubrir: si el precio sube, los cortos tienen que recomprar y aceleran la suba. 'Técnica a favor' = cumple 3+ condiciones o está a menos de 10% de su máximo. Es especulativo: posición chica.<br><b>RS</b>: fuerza relativa 1-99 contra el resto del universo, con el cambio vs hace un mes. Priorizá las alertas con RS alto.",
   how: "<b>La estrategia, en 4 pasos (siempre en este orden):</b><br>1) <b>Mercado</b>: con el régimen en 50 o más se compra normal; entre 35 y 50, mitad del tamaño; menos de 35, no se compra.<br>2) <b>Sector</b>: solo sectores Líder o Mejorando.<br>3) <b>Acción</b>: las 5 condiciones ✓ — tendencia diaria (EMA 20/50/200), tendencia semanal, fuerza relativa contra el S&P 500, MACD+RSI y volumen de acumulación.<br>4) <b>Gatillo</b>: comprar cuando rompe el máximo reciente (o el techo bajista) con volumen 1,4x, o cuando rebota en la EMA20/50. Nunca antes de un balance.<br><b>Riesgo</b>: stop 1% debajo del mínimo de 5 ruedas o de la EMA20 (el más bajo); tamaño para perder 1% de la cartera si salta (posición = 1% ÷ riesgo%). Vender un tercio a +20%, el resto cuando cierre debajo de la EMA50.",
   secs: "<b>¿Compro sectores que van primeros o atrasados?</b> Primeros. La fuerza relativa persiste: los sectores que le ganan al S&P 500 suelen seguir ganándole por meses.<br><span style='color:#3b82f6'>Mejorando</span> = el mejor momento (recién gira hacia Líder, más recorrido), siempre que su tendencia semanal ya sea alcista; si no, figura como <b>Vigilar</b> · <span style='color:#22c55e'>Líder</span> = comprar las acciones fuertes del sector · <span class='y'>Debilitándose</span> = no abrir posiciones nuevas · <span class='r'>Rezagado</span> = evitar, aunque esté barato (comprar lo atrasado es una estrategia de valor/reversión, no de momentum).<br>Ordenados de mejor a peor. <b>Tend. D / S</b> = si el ETF del sector tiene tendencia diaria y semanal. <b>Señales</b> = cuántas acciones del sector están para comprar.",
   sig: "<b>Las 5 condiciones</b> (pasá el mouse por cada ✓/✗ para ver los números):<br><b>Tend. diaria</b>: EMA20 > EMA50 > EMA200, precio sobre la EMA50 y EMA200 subiendo.<br><b>Tend. semanal</b>: lo mismo en el gráfico semanal (precio sobre EMA20, EMA20 > EMA50, sobre EMA200).<br><b>Fuerza relativa</b>: la acción le gana al S&P 500 y lo sigue haciendo en las últimas 3 semanas.<br><b>MACD + RSI</b>: MACD sobre su señal y RSI entre 45 y 70.<br><b>Volumen</b>: más volumen en días de suba que de baja en 50 ruedas (acumulación).<br><b>Señal</b>: COMPRAR = todo ✓ y hoy se activó el gatillo (ruptura con volumen o rebote en EMA20/50) · Preparada = todo ✓, falta el gatillo: poné alerta en el precio indicado · Esperar = todo ✓ pero estirada (más de 8% sobre la EMA20 o RSI arriba de 70) o con stop a más de 8%.<br>Si dice <b>balance</b>, no comprar antes de esa fecha.",
   heat: "<b>Cada cuadrado es una acción</b>: el tamaño es su capitalización y el color cuánto subió o bajó en el período elegido. Sirve para ver de un vistazo qué sectores se mueven. Tocá el nombre de un sector para verlo solo, y una acción para abrir su ficha.",
 });
-loadTech().then(() => { if (!D.tech) return; renderSecs(); return Promise.all([loadCaps(), loadMkt()]); }).then(() => { if (!D.tech) return; renderMkt(); renderSig(); renderHeat(); });
+loadTech().then(() => { if (!D.tech) return; renderSecs(); return Promise.all([loadCaps(), loadMkt()]); }).then(() => { if (!D.tech) return; renderMkt(); renderSig(); renderHeat(); try { renderAlerts(); } catch (e) { console.warn(e); $("alerts").innerHTML = '<div class="dim">Las alertas se generan con la próxima actualización diaria.</div>'; } });

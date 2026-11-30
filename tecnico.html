@@ -31,6 +31,13 @@
   .steps { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:12px; } .steps div { background:var(--panel2); border:1px solid var(--border); border-radius:10px; padding:9px 12px; font-size:13px; color:var(--muted); display:flex; align-items:center; gap:9px; } .steps b { display:inline-flex; width:22px; height:22px; border-radius:50%; background:#3b82f6; color:#fff; align-items:center; justify-content:center; font-size:12px; flex:none; }
   @media (max-width:800px) { .steps { grid-template-columns:1fr 1fr; } }
   .sx-row:hover { background:rgba(59,130,246,.06); }
+  .al-g { display:grid; grid-template-columns:1fr 1fr; gap:14px; } @media (max-width:1000px) { .al-g { grid-template-columns:1fr; } }
+  .al-c { border:1px solid var(--border); border-radius:12px; padding:12px; background:rgba(255,255,255,.01); } .al-c.full { grid-column:1/-1; }
+  .al-c h5 { margin:0 0 8px; font-size:14px; font-weight:600; color:var(--text); } .al-c h5 small { color:var(--dim); font-weight:400; font-size:11.5px; margin-left:6px; }
+  .al-ch { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; } .al-ch button { background:var(--panel2); border:1px solid var(--border2); color:var(--muted); font:500 11.5px Inter,sans-serif; border-radius:7px; padding:4px 10px; cursor:pointer; } .al-ch button.on { background:rgba(34,197,94,.14); border-color:rgba(34,197,94,.4); color:#4ade80; } .al-ch button.on.dn { background:rgba(239,68,68,.12); border-color:rgba(239,68,68,.4); color:#f87171; }
+  .al-t td, .al-t th { text-align:center; } .al-t td.l, .al-t th.l { text-align:left; }
+  .mb { display:inline-flex; align-items:center; gap:6px; } .mb i { display:inline-block; width:50px; height:5px; border-radius:3px; background:var(--panel2); overflow:hidden; } .mb i u { display:block; height:100%; }
+  .ag { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; background:rgba(59,130,246,.14); color:#93c5fd; } .ag.now { background:rgba(34,197,94,.15); color:#4ade80; }
   .tr-int { font-size:12.5px; color:var(--muted); line-height:1.5; margin:-2px 0 10px; } .tr-int b { color:var(--text); }
   .hm-stats { display:flex; gap:14px; font-size:12px; color:var(--muted); }
 </style>
@@ -47,6 +54,7 @@
       <div class="steps"><div><b>1</b>Mercado acompaña</div><div><b>2</b>Sector Líder o Mejorando</div><div><b>3</b>Acción con las 5 ✓</div><div><b>4</b>Comprar en el gatillo, con stop</div></div></section>
     <section class="tile s12" data-help="secs"><div class="lbl"><span>Sectores · dónde está entrando el dinero</span></div><div id="secs" class="loading">Cargando…</div></section>
     <section class="tile s12" data-help="sig"><div class="lbl"><span>Señales de compra</span><div class="seg" id="sigR"></div></div><div id="sig" class="loading">Cargando…</div></section>
+    <section class="tile s12" data-help="alerts"><div class="lbl"><span>Alertas técnicas · cruces y rebotes</span><div class="seg" id="alTf"></div></div><div id="alerts" class="loading">Cargando…</div></section>
     <section class="tile s12" data-help="heat"><div class="lbl"><span>Mapa de calor</span><span class="dim2" id="heatN"></span></div>
       <div class="hm-bar"><div class="seg" id="heatP"></div><div class="seg" id="heatU"></div><span id="heatZ"></span><span class="sp"></span><div class="hm-leg" id="heatLeg"></div></div>
       <div id="heat" class="loading">Cargando…</div></section>
