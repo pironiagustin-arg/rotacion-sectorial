@@ -1,4 +1,4 @@
-// Compras y ventas de insiders (Form 4 de la SEC) de las acciones del universo, últimos 30 días.
+// Compras y ventas de insiders (Form 4 de la SEC) de las acciones del universo, últimos 90 días.
 // Incremental: guarda los formularios ya leídos para que la corrida diaria solo baje los nuevos.
 // Solo transacciones en el mercado: código P (compra) y S (venta). Las adjudicaciones, ejercicios de opciones
 // y retenciones por impuestos (A, M, F, G...) no son decisiones de comprar o vender y se ignoran.
@@ -10,7 +10,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { UNIVERSE } = await import(pathToFileURL(path.join(ROOT, "lib/universe.js")).href);
 const OUT = path.join(ROOT, "data", "insiders.json");
 const SEC_UA = "agustin-finance-app contacto@example.com";
-const DAYS = 30;
+const DAYS = 90; // Fondos muestra 30 días; la ficha de cada empresa, 90
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const get = async (u, json = true) => {
   for (let a = 0; a < 3; a++) {

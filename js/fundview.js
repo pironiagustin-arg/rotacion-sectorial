@@ -1,6 +1,7 @@
 // Bloque Fundamentals estilo Koyfin dentro de la ficha de empresa: cabecera, crecimiento y valoración,
 // precio, múltiplos históricos diarios (Valoración) y estados trimestrales/anuales (Negocio).
 // Datos: /api/fundamentals?symbol=X&detail=1 (SEC + Yahoo).
+import { state, saveOverride, toast } from "/js/core.js";
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const nf = (v, d = 1) => (v == null || !isFinite(v) ? '—' : (+v).toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -200,26 +201,88 @@ function render() {
           <h4 class="kf-h">Crecimiento y valoración</h4>
           <div class="kf-tw"><table class="kf-tbl"><thead><tr><th class="l"></th>${t.cols.map((c, i) => `<th class="${i === iCur + 1 ? "sep" : ""}">${esc(c)}</th>`).join("")}</tr></thead>
           <tbody>${t.rows.map((r) => `<tr><td class="l">${esc(r.k)}</td>${r.v.map((v, i) => cell(r, v, i)).join("")}</tr>`).join("")}</tbody></table></div>
+          ${lynchBox()}
           <div class="kf-note">10A/5A/3A: crecimiento anual compuesto · PER y P/V: mediana del período${nEst ? " · e = estimación de analistas (AF = año fiscal)" : ""} · ${esc(D.source)}</div>
         </div>
       ${techCard()}
       </div>
-      <div class="kf-card kf-price">
-        <div class="kf-row" id="kfPR"></div>
-        <div class="fc" data-c="top"></div>
-        <div class="kf-ddl" id="kfDDl"></div>
-        <div class="fc" data-c="dd"></div>
+      <div class="kf-right">
+        <div class="kf-card kf-price">
+          <div class="kf-row" id="kfPR"></div>
+          <div class="fc" data-c="top"></div>
+          <div class="kf-ddl" id="kfDDl"></div>
+          <div class="fc" data-c="dd"></div>
+        </div>
+        <div class="kf-card" id="kfIns"><h4 class="kf-h">Compras de directivos</h4><div class="kf-mut">Cargando…</div></div>
       </div>
     </div>
     <div class="kf-switch">${seg([["neg", "Negocio"], ["val", "Valoración"]], VIEW, "view")}</div>
     <div class="kf-card kf-ctrl" id="kfCtrl"></div>
     <div class="kf-grid" id="kfGrid"></div>
-    <div id="kfDiff"></div>`;
+    <div id="kfDiff"></div>
+    <div class="kf-card kf-my" id="kfMy"></div>`;
   el.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => { VIEW = b.dataset.view; render(); }));
-  renderBody();
+  renderBody(); renderIns(); renderMy();
 }
 
 // Score técnico (0-100): tendencia 20 + fuerza relativa vs S&P 25 + contracción de volatilidad 35 + setup 20
+// ---------- Retorno estilo Lynch: crecimiento del BPA + dividendo (clave para slow growers y stalwarts) ----------
+function lynchBox() {
+  const h = D.head, epsRow = D.table.rows.find((r) => r.k === "BPA");
+  const g = h.gProj != null && h.gProj > -50 ? h.gProj : epsRow?.v?.[1] ?? null, gSrc = h.gProj != null ? "esperado por analistas (2 años)" : "histórico 5 años";
+  const y = h.divY || 0; if (g == null) return "";
+  // Solo tiene sentido con crecimiento estable: si el BPA viene de pérdidas o crece más de 35%, la suma no dice nada
+  if (g > 35 || g < -5) return `<div class="kf-ly"><p>Retorno estilo Lynch (crecimiento del BPA + dividendo): <b>no aplica</b> acá porque el crecimiento esperado del BPA (${nf(g, 0)}%) es extremo o viene de pérdidas. Sirve para empresas estables (slow growers y stalwarts).</p></div>`;
+  const tot = g + y, per = h.perNow ?? h.fpe, pegy = per > 0 && tot > 0 ? per / tot : null;
+  const col = tot >= 12 ? "pos" : tot >= 8 ? "mid" : "neg";
+  return `<div class="kf-ly"><div><span>Crec. BPA</span><b>${nf(g, 1)}%</b><small>${gSrc}</small></div><i>+</i><div><span>Dividendo</span><b>${nf(y, 1)}%</b></div><i>=</i><div><span>Retorno anual esperado</span><b class="${col}">${nf(tot, 1)}%</b></div>${pegy != null ? `<div title="PER dividido (crecimiento + dividendo). Menos de 1 = barata para lo que rinde; más de 2 = cara"><span>PEGY</span><b class="${pegy < 1 ? "pos" : pegy <= 2 ? "mid" : "neg"}">${nf(pegy, 2)}</b></div>` : ""}
+    <p>Lynch: para empresas lentas o maduras (slow growers, stalwarts) lo que importa es cuánto rinde por año sumando crecimiento y dividendo. <b>Más de 12%</b> es atractivo, <b>menos de 8%</b> es poco para una acción. PEGY = PER ÷ (crecimiento + dividendo): menos de 1, barata.</p></div>`;
+}
+
+// ---------- Compras de directivos (Form 4, solo compras en el mercado; las ventas no se muestran) ----------
+let INS_DATA = null;
+const TOP_ROLE = /chief executive|ceo\b|chief financial|cfo\b|president|chair|coo\b|chief operating/i;
+function renderIns() {
+  const el = ROOT.querySelector("#kfIns"); if (!el) return;
+  const go = (j) => {
+    const L = (j?.tx || []).filter((t) => t.s === D.symbol && t.type === "buy").sort((a, b) => b.date.localeCompare(a.date));
+    const px = D.head.price ?? j?.px?.[D.symbol], tot = L.reduce((a, t) => a + t.value, 0), top = L.filter((t) => TOP_ROLE.test(t.role)), who = new Set(L.map((t) => t.who)).size;
+    const amt = (v) => (v >= 1e6 ? `US$ ${nf(v / 1e6, 1)} M` : `US$ ${nf(v / 1e3, 0)} K`);
+    const read = !L.length ? "Ningún directivo compró acciones en el mercado en los últimos 90 días. No es negativo: la mayoría nunca compra." : top.length ? `<b class="pos">Señal fuerte:</b> compró la alta dirección (${top.map((t) => esc(t.role)).filter((v, i, a) => a.indexOf(v) === i).join(", ")}). Los que más saben del negocio pusieron su plata.` : who >= 3 ? `<b class="pos">Señal fuerte:</b> ${who} directivos distintos compraron (compras en grupo).` : `<b>Señal moderada:</b> compraron directores o gerentes; pesa más si compra el CEO o el CFO.`;
+    el.innerHTML = `<h4 class="kf-h">Compras de directivos <span class="kf-mut" style="text-transform:none;letter-spacing:0;font-weight:400">· últimos 90 días · las ventas no se muestran</span></h4>
+      <div class="kf-ins-r">${read}</div>
+      ${L.length ? `<div class="kf-ins-s"><div><span>Total comprado</span><b>${amt(tot)}</b></div><div><span>Directivos</span><b>${who}</b></div><div><span>Alta dirección</span><b class="${top.length ? "pos" : ""}">${top.length ? "Sí" : "No"}</b></div></div>
+      <table class="kf-tbl kf-ins"><thead><tr><th class="l">Quién</th><th>Fecha</th><th>Monto</th><th>Compró a → hoy</th></tr></thead><tbody>${L.slice(0, 6).map((t) => { const ch = px ? (px / t.px - 1) * 100 : null; return `<tr><td class="l"><b>${esc(t.who)}</b>${TOP_ROLE.test(t.role) ? ' <span class="kf-top-r">alta dirección</span>' : ""}<br><span class="kf-mut">${esc(t.role)}</span></td><td class="kf-n">${t.date.slice(8)}/${t.date.slice(5, 7)}</td><td class="kf-n b">${amt(t.value)}</td><td class="kf-n">${nf(t.px, 2)}<br><span class="${ch >= 0 ? "pos" : "neg"}">${ch != null ? (ch >= 0 ? "+" : "") + nf(ch, 1) + "%" : ""}</span></td></tr>`; }).join("")}</tbody></table>` : ""}`;
+  };
+  if (INS_DATA) return go(INS_DATA);
+  fetch("/data/insiders.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).then((j) => { INS_DATA = j; go(j); }).catch(() => go(null));
+}
+
+// ---------- Mi análisis: tesis, precio de entrada, venta y stop (se guarda en la cuenta o en el navegador) ----------
+function myThesis() { const o = state.ov?.get(D.symbol); return { notes: o?.notes || "", ...(o?.metrics?.thesis || {}) }; }
+function renderMy() {
+  const el = ROOT.querySelector("#kfMy"); if (!el) return;
+  const t = myThesis(), px = D.head.price;
+  const dist = (v) => (v > 0 && px ? `<small class="${v >= px ? "pos" : "neg"}">${v >= px ? "+" : ""}${nf((v / px - 1) * 100, 1)}% del precio</small>` : "<small>&nbsp;</small>");
+  const rr = t.entry > 0 && t.target > 0 && t.stop > 0 && t.entry > t.stop ? (t.target - t.entry) / (t.entry - t.stop) : null;
+  el.innerHTML = `<h4 class="kf-h">Mi análisis <span class="kf-mut" style="text-transform:none;letter-spacing:0;font-weight:400">· ${state.user ? "se guarda en tu cuenta" : "se guarda en este navegador (iniciá sesión en el Screener para sincronizar)"} · los precios se marcan en el gráfico</span></h4>
+    <div class="kf-my-g">
+      <label>Precio de entrada<input type="number" step="any" id="myEntry" value="${t.entry ?? ""}" placeholder="${nf(px, 2)}">${dist(t.entry)}</label>
+      <label>Precio de venta (objetivo)<input type="number" step="any" id="myTarget" value="${t.target ?? ""}">${dist(t.target)}</label>
+      <label>Stop<input type="number" step="any" id="myStop" value="${t.stop ?? ""}">${dist(t.stop)}</label>
+      <div class="kf-my-rr"><span>Ganancia / riesgo</span><b class="${rr == null ? "" : rr >= 2 ? "pos" : rr >= 1 ? "mid" : "neg"}">${rr == null ? "—" : nf(rr, 1) + " a 1"}</b><small>${rr == null ? "completá los 3 precios" : rr >= 2 ? "buena: ganás el doble de lo que arriesgás" : "baja: buscá 2 a 1 o más"}</small></div>
+    </div>
+    <textarea id="myNotes" placeholder="Tu análisis: por qué la comprarías, qué tiene que pasar, cuándo vender…">${esc(t.notes)}</textarea>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:8px"><button class="kf-save" id="mySave">Guardar</button><span class="kf-mut" id="myMsg">${t.updated ? "Última edición " + esc(t.updated) : ""}</span></div>`;
+  el.querySelector("#mySave").onclick = async () => {
+    const num = (id) => { const v = parseFloat(el.querySelector(id).value); return isFinite(v) && v > 0 ? v : null; };
+    const cur = state.ov?.get(D.symbol)?.metrics?.thesis || {};
+    const d = new Date(), upd = `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+    const ok2 = await saveOverride(D.symbol, { notes: el.querySelector("#myNotes").value || null, metrics: { thesis: { ...cur, entry: num("#myEntry"), target: num("#myTarget"), stop: num("#myStop"), updated: upd } } });
+    if (ok2) { toast("Análisis guardado"); renderMy(); drawAll(); }
+  };
+}
+
 // Misma estrategia que la página Técnico: 5 condiciones + sector (de data/tech.json) + gatillo
 let TECH_DATA = null;
 const SECQ_TXT = { lead: ["Líder", "#22c55e"], impr: ["Mejorando", "#3b82f6"], weak: ["Debilitándose", "#f59e0b"], lag: ["Rezagado", "#ef4444"] };
@@ -322,12 +385,13 @@ function drawAll() {
   const P = D.prices, i0 = cutoff(P.d, PRANGE), c = P.c.slice(i0), ret = c.length > 1 ? (c.at(-1) / c[0] - 1) * 100 : null;
   q("#kfPR").innerHTML = `<span class="kf-ret ${ret >= 0 ? "up" : "dn"}">${PRANGE} ${ret == null ? "" : (ret >= 0 ? "+" : "") + nf(ret, 1) + "%"}</span>` + seg(["1S", "1M", "6M", "YTD", "1A", "2A", "5A"].map((k) => [k, k]), PRANGE, "pr");
   q("#kfPR").querySelectorAll("[data-pr]").forEach((b) => (b.onclick = () => { PRANGE = b.dataset.pr; drawAll(); }));
-  draw(q('.fc[data-c="top"]'), { kind: "line", x: P.d.slice(i0), y: c, color: ret >= 0 ? "#22c55e" : "#ef4444", fmt: F.px, h: 200, avg: false });
+  const th = myThesis(), hl = [[th.entry, "#60a5fa", "Entrada"], [th.target, "#22c55e", "Venta"], [th.stop, "#ef4444", "Stop"]].filter(([v]) => v > 0).map(([v, c, t]) => ({ v, c, t }));
+  draw(q('.fc[data-c="top"]'), { kind: "line", x: P.d.slice(i0), y: c, color: ret >= 0 ? "#22c55e" : "#ef4444", fmt: F.px, h: 250, avg: false, hl });
   // drawdown: distancia al máximo previo (calculado con toda la historia cargada)
   let mx = -Infinity; const ddAll = P.c.map((v) => { if (v == null) return null; mx = Math.max(mx, v); return (v / mx - 1) * 100; });
   const dd = ddAll.slice(i0), ddMin = Math.min(...dd.filter((v) => v != null));
-  q("#kfDDl").innerHTML = `Drawdown <span class="kf-mut">hoy <b class="${dd.at(-1) < -10 ? "neg" : dd.at(-1) < -3 ? "mid" : "pos"}">${nf(dd.at(-1), 1)}%</b> · peor del período <b class="neg">${nf(ddMin, 1)}%</b></span>`;
-  draw(q('.fc[data-c="dd"]'), { kind: "line", x: P.d.slice(i0), y: dd, color: "#ef4444", fmt: (v) => nf(v, 0) + "%", h: 90, avg: false, maxY: 0 });
+  q("#kfDDl").innerHTML = `Drawdown <span class="kf-mut" style="font-weight:400">(cuánto está debajo de su máximo anterior)</span><br><span class="kf-mut">hoy <b class="${dd.at(-1) < -10 ? "neg" : dd.at(-1) < -3 ? "mid" : "pos"}">${nf(dd.at(-1), 1)}%</b> · peor del período <b class="neg">${nf(ddMin, 1)}%</b></span>`;
+  draw(q('.fc[data-c="dd"]'), { kind: "line", x: P.d.slice(i0), y: dd, color: "#ef4444", fmt: (v) => nf(v, 0) + "%", h: 130, avg: false, maxY: 0 });
   if (VIEW === "val") {
     const j0 = cutoff(P.d, VRANGE), x = P.d.slice(j0);
     for (const k of Object.keys(VAL)) {
@@ -388,6 +452,7 @@ function draw(box, sp) {
   const W = Math.max(240, box.clientWidth), H = sp.h || 150, L = 8, R = 50, T = 10, B = 22;
   const series = sp.kind === 'line' && !sp.series ? [{ v: sp.y, c: sp.color, n: '' }] : sp.series.filter((s) => s.v.some((v) => v != null));
   const all = series.flatMap((s) => s.v).filter((v) => v != null && isFinite(v));
+  if (sp.hl && all.length) { const a0 = Math.min(...all), a1 = Math.max(...all), sp2 = a1 - a0; sp.hl = sp.hl.filter((h) => h.v > a0 - sp2 * 0.6 && h.v < a1 + sp2 * 0.6); all.push(...sp.hl.map((h) => h.v)); }
   if (!all.length) { box.innerHTML = '<div class="kf-mut kf-nod">Sin datos en este rango</div>'; return; }
   let lo = Math.min(...all), hi = Math.max(...all);
   if (sp.kind === 'bar') { lo = Math.min(0, lo); hi = Math.max(0, hi); }
@@ -442,6 +507,7 @@ function draw(box, sp) {
       g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" class="avg"/><rect x="${L + 4}" y="${(ly - 17).toFixed(1)}" width="${txt.length * 6 + 10}" height="14" rx="3" class="avgbg"/><text x="${L + 9}" y="${(ly - 6.5).toFixed(1)}" class="avgt">${esc(txt)}</text>`;
     }
   }
+  for (const hh of sp.hl || []) { const y = Y(hh.v).toFixed(1), txt = `${hh.t} ${sp.fmt(hh.v)}`; g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${hh.c}" stroke-width="1.2" stroke-dasharray="5 4"/><rect x="${L + 4}" y="${(+y - 15).toFixed(1)}" width="${txt.length * 6 + 10}" height="14" rx="3" fill="${hh.c}" opacity=".9"/><text x="${L + 9}" y="${(+y - 4.5).toFixed(1)}" font-size="10.5" font-weight="600" fill="#0b1220">${esc(txt)}</text>`; }
   box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}<line class="hx" x1="0" x2="0" y1="${T}" y2="${T + ph}" style="display:none"/></svg><div class="kf-tip"></div>`;
   CH.push({ sp, series, X, n, L, pw, cat });
   const svg = box.querySelector('svg'), hx = svg.querySelector('.hx'), tip = box.querySelector('.kf-tip');

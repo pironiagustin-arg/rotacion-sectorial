@@ -48,7 +48,8 @@ function insiders() {
   $("insT").innerHTML = `<button class="${F.ins === "b" ? "on b" : ""}" data-in="b">Compras</button><button class="${F.ins === "s" ? "on s" : ""}" data-in="s">Ventas propias</button>`;
   $("insT").querySelectorAll("[data-in]").forEach((b) => (b.onclick = () => { F.ins = b.dataset.in; insiders(); }));
   if (!I?.tx) { $("ins").innerHTML = '<div class="na">Se genera en la próxima actualización diaria.</div>'; return; }
-  const L = I.tx.filter((t) => t.type === (F.ins === "b" ? "buy" : "sell") && (!F.only || BY_SYM.get(t.s)?.[5]));
+  const d30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const L = I.tx.filter((t) => t.filed >= d30 && t.type === (F.ins === "b" ? "buy" : "sell") && (!F.only || BY_SYM.get(t.s)?.[5]));
   const show = F.open.ins ? L : L.slice(0, 7);
   const amt = (v) => (v >= 1e9 ? `US$${nf(1).format(v / 1e9)} MM` : v >= 1e6 ? `US$${nf(1).format(v / 1e6)} M` : `US$${nf(0).format(v / 1e3)} K`);
   const dd = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
