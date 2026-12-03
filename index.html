@@ -37,6 +37,7 @@
     <a data-r="watchlist" href="#watchlist">Watchlist</a>
     <a data-r="cartera" href="#cartera">Cartera</a>
     <a data-r="fondos" href="#fondos">Fondos</a>
+    <a data-r="modelos" href="#modelos">Carteras modelo</a>
     <a data-r="backtest" href="#backtest">Backtest</a>
   </nav>
   <div class="search"><input type="search" id="q" list="tickers" placeholder="Ir a una empresa…" autocomplete="off" aria-label="Buscar empresa"><datalist id="tickers"></datalist></div>
@@ -45,7 +46,7 @@
 <iframe id="frame" title="Contenido"></iframe>
 <script type="module">
   import { UNIVERSE } from "/lib/universe.js";
-  const ROUTES = { dashboard: "/dashboard.html", rrg: "/rotation.html", "rrg-acciones": "/rotation.html", screener: "/screener.html", tecnico: "/tecnico.html", empresa: "/empresa.html", watchlist: "/watchlist.html", cartera: "/cartera.html", fondos: "/fondos.html", backtest: "/backtest.html" };
+  const ROUTES = { dashboard: "/dashboard.html", rrg: "/rotation.html", "rrg-acciones": "/rotation.html", screener: "/screener.html", tecnico: "/tecnico.html", empresa: "/empresa.html", watchlist: "/watchlist.html", cartera: "/cartera.html", fondos: "/fondos.html", modelos: "/modelos.html", backtest: "/backtest.html" };
   const BY_PATH = Object.fromEntries(Object.entries(ROUTES).map(([k, v]) => [v, k]));
   BY_PATH["/fundamentals.html"] = "empresa"; BY_PATH["/index.html"] = "dashboard";
   const frame = document.getElementById("frame"), loader = document.getElementById("loader");

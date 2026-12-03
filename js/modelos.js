@@ -1,0 +1,164 @@
+// Carteras modelo por perfil de inversor: el usuario define activos y pesos; se calculan rendimiento, volatilidad,
+// beta vs S&P 500, máxima caída, Sharpe, Sortino y correlación con precios ajustados por dividendos (Yahoo, vía /api/overview?view=chart).
+// Supuesto: rebalanceo mensual a los pesos objetivo. Se guardan en la cuenta (overrides "__models") o en el navegador.
+import { $, esc, state, initSupabase, loadOverrides, saveOverride, loadLocal, saveLocal, toast } from "/js/core.js";
+
+const RF = 4.3; // tasa libre de riesgo anual (%) para Sharpe y Sortino
+const BENCH = "SPY";
+const PROF = { c: "Conservador", m: "Moderado", a: "Agresivo", o: "Otro" };
+const COLORS = ["#3b82f6", "#22c55e", "#f59e0b", "#a78bfa", "#ef4444", "#14b8a6", "#f472b6", "#eab308", "#38bdf8", "#84cc16", "#fb923c", "#94a3b8"];
+const TEMPLATES = [
+  { id: "t1", name: "Conservadora", prof: "c", goal: "Preservar capital con algo de renta", assets: [["BND", 45], ["SHY", 15], ["SPY", 25], ["GLD", 10], ["SCHD", 5]] },
+  { id: "t2", name: "Moderada", prof: "m", goal: "Crecer con caídas acotadas", assets: [["SPY", 40], ["QQQ", 10], ["SCHD", 10], ["BND", 25], ["GLD", 10], ["EFA", 5]] },
+  { id: "t3", name: "Agresiva", prof: "a", goal: "Máximo crecimiento a largo plazo", assets: [["QQQ", 35], ["SPY", 30], ["SMH", 15], ["IWM", 10], ["EEM", 10]] },
+];
+const P = { models: [], sel: null, range: loadLocal("mod_range", "3y"), px: new Map() };
+
+// ---------- almacenamiento ----------
+function loadModels() {
+  const acc = state.ov.get("__models")?.metrics?.list;
+  P.models = acc || loadLocal("models_v1", null) || TEMPLATES.map((t) => ({ ...t, assets: t.assets.map((a) => [...a]) }));
+  if (!P.sel || !P.models.find((m) => m.id === P.sel)) P.sel = P.models[0]?.id || null;
+}
+async function persist() {
+  saveLocal("models_v1", P.models);
+  if (state.user) await saveOverride("__models", { metrics: { list: P.models } });
+}
+
+// ---------- precios ----------
+async function prices(sym) {
+  if (P.px.has(sym)) return P.px.get(sym);
+  const pr = fetch(`/api/overview?view=chart&sym=${encodeURIComponent(sym)}&range=10y&interval=1d`).then((r) => (r.ok ? r.json() : null))
+    .then((j) => (j?.pts?.length ? new Map(j.pts.map(([t, c]) => [new Date(t).toISOString().slice(0, 10), c])) : null)).catch(() => null);
+  P.px.set(sym, pr); return pr;
+}
+const RANGES = [["1y", "1 año", 1], ["3y", "3 años", 3], ["5y", "5 años", 5], ["10y", "10 años", 10]];
+
+// Serie de la cartera con rebalanceo mensual. Devuelve fechas, valor (base 100) y el del benchmark.
+async function simulate(model) {
+  const as = model.assets.filter(([s, w]) => s && w > 0);
+  const tw = as.reduce((a, [, w]) => a + w, 0); if (!as.length || !tw) return null;
+  const series = await Promise.all([...as.map(([s]) => prices(s)), prices(BENCH)]);
+  const missing = as.filter((_, i) => !series[i]).map(([s]) => s);
+  const ok = as.map((a, i) => [a, series[i]]).filter(([, m]) => m);
+  const bench = series.at(-1); if (!ok.length || !bench) return { missing };
+  const yrs = RANGES.find((r) => r[0] === P.range)[2], from = new Date(Date.now() - yrs * 365.25 * 864e5).toISOString().slice(0, 10);
+  // fechas comunes a todos los activos (la historia arranca cuando existe el más nuevo)
+  let dates = [...bench.keys()].filter((d) => d >= from && ok.every(([, m]) => m.has(d)));
+  if (dates.length < 30) return { missing, short: true };
+  const W = ok.map(([[, w]]) => w / ok.reduce((a, [[, x]]) => a + x, 0));
+  let units = W.map((w, i) => w / ok[i][1].get(dates[0])), val = [], b0 = bench.get(dates[0]), bv = [];
+  let lastM = dates[0].slice(0, 7);
+  for (const d of dates) {
+    const v = ok.reduce((a, [, m], i) => a + units[i] * m.get(d), 0);
+    if (d.slice(0, 7) !== lastM) { units = W.map((w, i) => (w * v) / ok[i][1].get(d)); lastM = d.slice(0, 7); } // rebalanceo mensual
+    val.push(v * 100); bv.push((bench.get(d) / b0) * 100);
+  }
+  const assetStats = ok.map(([[s, w]], i) => ({ s, w: W[i] * 100, ...stats(dates.map((d) => ok[i][1].get(d)), bv) }));
+  return { dates, val, bv, missing, firstDate: dates[0], st: stats(val, bv), bst: stats(bv, bv), assetStats };
+}
+function stats(v, b) {
+  const r = v.slice(1).map((x, i) => x / v[i] - 1), rb = b.slice(1).map((x, i) => x / b[i] - 1), n = r.length;
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  const mr = mean(r), mb = mean(rb);
+  const vol = Math.sqrt(r.reduce((a, x) => a + (x - mr) ** 2, 0) / (n - 1)) * Math.sqrt(252) * 100;
+  const cov = r.reduce((a, x, i) => a + (x - mr) * (rb[i] - mb), 0) / (n - 1), varb = rb.reduce((a, x) => a + (x - mb) ** 2, 0) / (n - 1);
+  const sdb = Math.sqrt(varb), sdr = Math.sqrt(r.reduce((a, x) => a + (x - mr) ** 2, 0) / (n - 1));
+  const yrs = n / 252, tot = (v.at(-1) / v[0] - 1) * 100, cagr = (Math.pow(v.at(-1) / v[0], 1 / yrs) - 1) * 100;
+  let pk = -Infinity, mdd = 0; const dd = v.map((x) => { pk = Math.max(pk, x); const d = (x / pk - 1) * 100; mdd = Math.min(mdd, d); return d; });
+  const down = r.filter((x) => x < 0), dsd = Math.sqrt(down.reduce((a, x) => a + x * x, 0) / (n - 1)) * Math.sqrt(252) * 100;
+  // peor año calendario
+  return { tot, cagr, vol, beta: varb ? cov / varb : null, corr: sdb && sdr ? cov / (sdb * sdr) : null, mdd, dd, sharpe: vol ? (cagr - RF) / vol : null, sortino: dsd ? (cagr - RF) / dsd : null, calmar: mdd ? cagr / Math.abs(mdd) : null };
+}
+
+// ---------- UI ----------
+const cur = () => P.models.find((m) => m.id === P.sel);
+const pf = (k) => `<span class="pf ${k}">${PROF[k] || "Otro"}</span>`;
+const n1 = (v, d = 1) => (v == null || !isFinite(v) ? "—" : v.toLocaleString("es-AR", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const pc = (v, d = 1) => (v == null || !isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${n1(v, d)}%`);
+function renderList() {
+  $("list").innerHTML = P.models.map((m) => { const tw = m.assets.reduce((a, [, w]) => a + (+w || 0), 0) || 1;
+    return `<div class="mi ${m.id === P.sel ? "on" : ""}" data-id="${m.id}"><b>${esc(m.name)}${pf(m.prof)}</b><small>${esc(m.goal || "")}</small><div class="bar">${m.assets.map(([s, w], i) => `<i title="${esc(s)} ${w}%" style="width:${((+w || 0) / tw) * 100}%;background:${COLORS[i % COLORS.length]}"></i>`).join("")}</div></div>`; }).join("");
+  $("list").querySelectorAll("[data-id]").forEach((x) => (x.onclick = () => { P.sel = x.dataset.id; renderAll(); }));
+}
+function renderEditor() {
+  const m = cur(); if (!m) { $("editor").innerHTML = '<div class="na">Creá una cartera.</div>'; return; }
+  const tw = m.assets.reduce((a, [, w]) => a + (+w || 0), 0);
+  $("editor").innerHTML = `<div class="ed"><label>Nombre<input id="eName" value="${esc(m.name)}"></label><label>Perfil<select id="eProf">${Object.entries(PROF).map(([k, l]) => `<option value="${k}" ${m.prof === k ? "selected" : ""}>${l}</option>`).join("")}</select></label><label>Objetivo<input id="eGoal" value="${esc(m.goal || "")}" placeholder="Ej.: renta + preservar capital"></label></div>
+    <table class="as"><thead><tr><th class="l">Activo</th><th>Peso %</th><th></th></tr></thead><tbody>
+    ${m.assets.map(([s, w], i) => `<tr><td class="l"><span class="sw" style="background:${COLORS[i % COLORS.length]}"></span><input class="tk" data-i="${i}" data-f="s" value="${esc(s)}" placeholder="Ticker"></td><td><input type="number" step="any" min="0" data-i="${i}" data-f="w" value="${w}"></td><td><button class="x" data-del="${i}" title="Quitar">×</button></td></tr>`).join("")}
+    </tbody></table>
+    <div class="row" style="margin-top:10px;justify-content:space-between"><div class="row"><button class="btn sm" id="addA">+ Activo</button><span class="${Math.abs(tw - 100) < 0.01 ? "pos" : "warn"}" style="font-size:12.5px">Total ${n1(tw, 1)}%${Math.abs(tw - 100) < 0.01 ? "" : " · se normaliza a 100% al calcular"}</span></div>
+    <div class="row"><button class="btn sm" id="dupB">Duplicar</button><button class="btn sm" id="delB">Borrar</button><button class="btn sm primary" id="saveB">Guardar y calcular</button></div></div>`;
+  const read = () => { m.name = $("eName").value.trim() || "Sin nombre"; m.prof = $("eProf").value; m.goal = $("eGoal").value.trim();
+    $("editor").querySelectorAll("[data-f]").forEach((x) => { const i = +x.dataset.i; if (x.dataset.f === "s") m.assets[i][0] = x.value.trim().toUpperCase(); else m.assets[i][1] = parseFloat(x.value) || 0; }); };
+  $("addA").onclick = () => { read(); m.assets.push(["", 0]); renderEditor(); };
+  $("editor").querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => { read(); m.assets.splice(+b.dataset.del, 1); renderEditor(); }));
+  $("saveB").onclick = async () => { read(); m.assets = m.assets.filter(([s]) => s); await persist(); toast("Cartera guardada"); renderAll(); };
+  $("dupB").onclick = async () => { read(); const c = { ...JSON.parse(JSON.stringify(m)), id: "m" + Date.now(), name: m.name + " (copia)" }; P.models.push(c); P.sel = c.id; await persist(); renderAll(); };
+  $("delB").onclick = async () => { if (!confirm(`¿Borrar "${m.name}"?`)) return; P.models = P.models.filter((x) => x.id !== m.id); P.sel = P.models[0]?.id; await persist(); renderAll(); };
+}
+function lineChart(dates, sets, { h = 220, fmt = (v) => n1(v, 0), zero = false } = {}) {
+  const W = Math.max(320, $("stats").clientWidth - 34), L = 8, R = 48, T = 8, B = 20, pw = W - L - R, ph = h - T - B;
+  const all = sets.flatMap((s) => s.v); let lo = Math.min(...all), hi = Math.max(...all); if (zero) hi = 0; const pad = (hi - lo) * 0.06 || 1; lo -= pad; if (!zero) hi += pad;
+  const X = (i) => L + (i / (dates.length - 1)) * pw, Y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph;
+  const ticks = [0, 1, 2, 3, 4].map((k) => lo + ((hi - lo) * k) / 4);
+  const step = Math.max(1, Math.floor(dates.length / 400));
+  let g = ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--border)"/><text x="${W - R + 6}" y="${Y(t) + 3}">${fmt(t)}</text>`).join("");
+  g += [0, Math.floor(dates.length / 2), dates.length - 1].map((i, j) => `<text x="${X(i)}" y="${h - 5}" text-anchor="${["start", "middle", "end"][j]}">${dates[i].slice(5, 7)}/${dates[i].slice(2, 4)}</text>`).join("");
+  for (const s of sets) { let d = ""; for (let i = 0; i < s.v.length; i += step) d += `${d ? "L" : "M"}${X(i).toFixed(1)},${Y(s.v[i]).toFixed(1)}`; d += `L${X(s.v.length - 1).toFixed(1)},${Y(s.v.at(-1)).toFixed(1)}`;
+    if (s.fill) g += `<path d="${d}L${X(s.v.length - 1)},${Y(zero ? 0 : lo)}L${X(0)},${Y(zero ? 0 : lo)}Z" fill="${s.c}" opacity=".18"/>`;
+    g += `<path d="${d}" fill="none" stroke="${s.c}" stroke-width="${s.w || 1.6}" ${s.dash ? 'stroke-dasharray="4 3"' : ""}/>`; }
+  return `<svg width="${W}" height="${h}">${g}</svg>`;
+}
+async function renderStats() {
+  const m = cur(); if (!m) { $("stats").innerHTML = ""; return; }
+  $("stats").innerHTML = `<div class="na">Calculando…</div>`;
+  const S = await simulate(m); if (cur() !== m) return;
+  const seg = `<div class="seg" id="rng">${RANGES.map(([k, l]) => `<button data-r="${k}" class="${k === P.range ? "on" : ""}">${l}</button>`).join("")}</div>`;
+  if (!S || !S.st) { $("stats").innerHTML = `<div class="row" style="justify-content:space-between"><h3>${esc(m.name)}</h3>${seg}</div><div class="warn">${S?.missing?.length ? `No encontré datos para: ${S.missing.join(", ")}. ` : ""}${S?.short ? "No hay suficiente historia común entre los activos en este período." : "Agregá activos con peso."}</div>`; bindRng(); return; }
+  const s = S.st, b = S.bst, yrs = RANGES.find((r) => r[0] === P.range)[2], realYrs = (S.dates.length / 252);
+  const cmpc = (a, bb, higherBetter = true) => (a == null || bb == null ? "" : (higherBetter ? a >= bb : a <= bb) ? "pos" : "neg");
+  const kp = (l, v, sub, cls = "") => `<div><span>${l}</span><b class="${cls}">${v}</b><small>${sub}</small></div>`;
+  const beta = s.beta, betaTxt = beta == null ? "" : beta < 0.6 ? "se mueve mucho menos que el mercado" : beta < 0.9 ? "algo más tranquila que el mercado" : beta <= 1.1 ? "se mueve como el mercado" : "amplifica los movimientos del mercado";
+  $("stats").innerHTML = `<div class="row" style="justify-content:space-between"><div><h3>${esc(m.name)}${pf(m.prof)}</h3><p class="sub" style="margin:0">Desde ${S.firstDate.split("-").reverse().join("/")}${realYrs < yrs - 0.2 ? ` (${n1(realYrs, 1)} años: algún activo tiene menos historia)` : ""} · rebalanceo mensual · línea punteada = S&amp;P 500</p></div>${seg}</div>
+    ${S.missing.length ? `<div class="warn" style="margin-top:6px">Sin datos (no se incluyen): ${S.missing.join(", ")}</div>` : ""}
+    <div class="kp">
+      ${kp("Rendimiento anual", pc(s.cagr), `S&amp;P 500 ${pc(b.cagr)} · total ${pc(s.tot, 0)}`, cmpc(s.cagr, b.cagr))}
+      ${kp("Beta", n1(beta, 2), betaTxt)}
+      ${kp("Máxima caída", pc(s.mdd), `S&amp;P 500 ${pc(b.mdd)}`, cmpc(s.mdd, b.mdd))}
+      ${kp("Volatilidad anual", n1(s.vol, 1) + "%", `S&amp;P 500 ${n1(b.vol, 1)}%`, cmpc(s.vol, b.vol, false))}
+      ${kp("Sharpe", n1(s.sharpe, 2), `rinde ${n1(s.sharpe, 2)} por cada unidad de riesgo · S&amp;P ${n1(b.sharpe, 2)}`, cmpc(s.sharpe, b.sharpe))}
+      ${kp("Sortino", n1(s.sortino, 2), `como Sharpe pero solo castiga las bajas · S&amp;P ${n1(b.sortino, 2)}`, cmpc(s.sortino, b.sortino))}
+      ${kp("Calmar", n1(s.calmar, 2), `rendimiento anual ÷ máxima caída · S&amp;P ${n1(b.calmar, 2)}`, cmpc(s.calmar, b.calmar))}
+      ${kp("Correlación con S&amp;P", n1(s.corr, 2), s.corr > 0.9 ? "casi igual al índice: poca diversificación" : s.corr > 0.6 ? "diversifica algo" : "diversifica mucho")}
+    </div>
+    <div class="sub" style="margin:4px 0 2px"><b>Valor de US$ 100 invertidos</b></div>
+    <div class="ch">${lineChart(S.dates, [{ v: S.val, c: "#3b82f6", w: 2 }, { v: S.bv, c: "#94a3b8", dash: true }], { fmt: (v) => "$" + n1(v, 0) })}</div>
+    <div class="sub" style="margin:10px 0 2px"><b>Drawdown</b> (cuánto estuvo debajo de su máximo)</div>
+    <div class="ch">${lineChart(S.dates, [{ v: s.dd, c: "#ef4444", fill: true }, { v: b.dd, c: "#94a3b8", dash: true, w: 1.2 }], { h: 140, zero: true, fmt: (v) => n1(v, 0) + "%" })}</div>
+    <div class="sub" style="margin:12px 0 4px"><b>Cada activo</b> en el mismo período</div>
+    <table class="cmp"><thead><tr><th class="l">Activo</th><th>Peso</th><th>Rend. anual</th><th>Volatilidad</th><th>Beta</th><th>Máx. caída</th><th>Correlación</th></tr></thead><tbody>
+    ${S.assetStats.map((a, i) => `<tr><td class="l"><span class="sw" style="background:${COLORS[m.assets.findIndex(([x]) => x === a.s) % COLORS.length]}"></span>${esc(a.s)}</td><td>${n1(a.w, 0)}%</td><td class="${a.cagr >= 0 ? "pos" : "neg"}">${pc(a.cagr)}</td><td>${n1(a.vol, 1)}%</td><td>${n1(a.beta, 2)}</td><td class="neg">${pc(a.mdd)}</td><td>${n1(a.corr, 2)}</td></tr>`).join("")}</tbody></table>`;
+  bindRng();
+}
+function bindRng() { $("stats").querySelectorAll("[data-r]").forEach((x) => (x.onclick = () => { P.range = x.dataset.r; saveLocal("mod_range", P.range); renderStats(); renderCmp(); })); }
+async function renderCmp() {
+  $("cmp").innerHTML = '<div class="na">Calculando…</div>';
+  const R = await Promise.all(P.models.map((m) => simulate(m).catch(() => null)));
+  const b = R.find((x) => x?.bst)?.bst;
+  const row = (name, s, on, extra = "") => `<tr class="${on ? "on" : ""}"><td class="l">${name}${extra}</td><td class="${s.cagr >= 0 ? "pos" : "neg"}">${pc(s.cagr)}</td><td>${n1(s.vol, 1)}%</td><td>${n1(s.beta, 2)}</td><td class="neg">${pc(s.mdd)}</td><td>${n1(s.sharpe, 2)}</td><td>${n1(s.sortino, 2)}</td></tr>`;
+  $("cmp").innerHTML = `<table class="cmp"><thead><tr><th class="l">Cartera</th><th>Rend. anual</th><th>Volatilidad</th><th>Beta</th><th>Máx. caída</th><th>Sharpe</th><th>Sortino</th></tr></thead><tbody>
+    ${P.models.map((m, i) => (R[i]?.st ? row(esc(m.name), R[i].st, m.id === P.sel, pf(m.prof)) : `<tr><td class="l">${esc(m.name)}${pf(m.prof)}</td><td colspan="6" class="na">sin datos</td></tr>`)).join("")}
+    ${b ? row("S&amp;P 500 (SPY)", b, false) : ""}</tbody></table><div class="na" style="font-size:12px;margin-top:6px">Cada cartera se mide desde que existen todos sus activos, así que los períodos pueden diferir un poco. Rendimientos pasados no garantizan los futuros.</div>`;
+}
+function renderAll() { renderList(); renderEditor(); renderStats(); renderCmp(); }
+
+(async function init() {
+  await initSupabase(); await loadOverrides(); loadModels();
+  state.onAuth = () => { loadModels(); renderAll(); };
+  $("statusTxt").textContent = state.user ? "Se guardan en tu cuenta" : "Se guardan en este navegador · iniciá sesión en el Screener para sincronizar";
+  $("dot").className = "dot on";
+  $("newBtn").onclick = async () => { const m = { id: "m" + Date.now(), name: "Nueva cartera", prof: "o", goal: "", assets: [["SPY", 60], ["BND", 40]] }; P.models.push(m); P.sel = m.id; await persist(); renderAll(); };
+  renderAll();
+})();
