@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ficha de ETF</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/app.css">
+<script src="/js/embed.js"></script>
+<link rel="stylesheet" href="/css/dash.css">
+<style>
+  .eh { display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+  .eh h1 { margin:0; font-size:24px; } .eh .nm { color:var(--muted); font-size:14px; margin-top:2px; } .eh .px { font-size:28px; font-weight:800; text-align:right; } .eh .px small { font-size:14px; margin-left:6px; }
+  .tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; } .tag { font-size:11.5px; padding:2px 9px; border-radius:7px; background:var(--panel2); color:var(--muted); } .tag.ok { background:rgba(34,197,94,.13); color:#86efac; } .tag.no { background:rgba(234,179,8,.13); color:#fde047; }
+  .sb { display:flex; gap:8px; margin-bottom:14px; } .sb input { background:var(--panel2); border:1px solid var(--border2); color:var(--text); border-radius:9px; padding:8px 11px; font:13px Inter,sans-serif; width:300px; }
+  .kpis { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px; margin-bottom:12px; } @media (max-width:900px) { .kpis { grid-template-columns:1fr 1fr; } }
+  .kpi { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:11px 14px; } .kpi span { font-size:12px; color:var(--dim); display:block; } .kpi b { font-size:21px; font-weight:800; display:block; margin-top:2px; } .kpi small { font-size:11.5px; color:var(--dim); }
+  .hl { display:grid; grid-template-columns:minmax(0,1fr) 64px 46px; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); font-size:13px; }
+  .hl .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .hl .n b { margin-right:6px; } .hl .n a { color:inherit; text-decoration:none; } .hl .n a:hover b { color:#93c5fd; }
+  .hl i { display:block; height:7px; border-radius:4px; background:#3b82f6; } .hl .w { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; }
+  .donut { display:flex; gap:18px; align-items:center; flex-wrap:wrap; } .lg { display:flex; flex-direction:column; gap:5px; font-size:13px; } .lg span { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:7px; vertical-align:middle; } .lg b { margin-left:6px; font-variant-numeric:tabular-nums; }
+  .rt { width:100%; border-collapse:collapse; font-size:13.5px; } .rt th { font-size:10.5px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; font-weight:600; padding:7px 8px; border-bottom:1px solid var(--border); text-align:right; } .rt td { padding:9px 8px; border-bottom:1px solid var(--border); text-align:right; font-variant-numeric:tabular-nums; font-weight:600; } .rt .l { text-align:left; }
+  .stt { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:10px 0 4px; } .stt > div { background:var(--panel2); border-radius:10px; padding:9px 12px; } .stt span { font-size:11.5px; color:var(--dim); display:block; } .stt b { font-size:18px; }
+  .chs svg text { fill:var(--dim); font:10.5px Inter,sans-serif; }
+  .two .hlw { columns:2; column-gap:28px; } @media (max-width:800px) { .two .hlw { columns:1; } } .hlw .hl { break-inside:avoid; }
+  .note { font-size:11.5px; color:var(--dim); margin-top:8px; }
+  .empty { padding:40px; text-align:center; color:var(--dim); }
+</style>
+</head>
+<body>
+<header><div class="brand">Rotación Sectorial</div><nav><a href="/">App</a></nav></header>
+<main>
+  <div class="sb"><input type="search" id="q" list="etfs" placeholder="Buscar ETF: SPY, QQQ, GLD, EWZ…" autocomplete="off"><datalist id="etfs"></datalist></div>
+  <div id="root"><div class="empty">Cargando…</div></div>
+</main>
+<script src="/config.js"></script>
+<script type="module" src="/js/etf.js"></script>
+</body>
+</html>

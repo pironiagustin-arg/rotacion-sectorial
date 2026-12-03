@@ -41,13 +41,14 @@
     <a data-r="rentafija" href="#rentafija">Renta fija</a>
     <a data-r="backtest" href="#backtest">Backtest</a>
   </nav>
-  <div class="search"><input type="search" id="q" list="tickers" placeholder="Ir a una empresa…" autocomplete="off" aria-label="Buscar empresa"><datalist id="tickers"></datalist></div>
+  <div class="search"><input type="search" id="q" list="tickers" placeholder="Empresa o ETF…" autocomplete="off" aria-label="Buscar empresa"><datalist id="tickers"></datalist></div>
 </div>
 <div class="loader" id="loader"></div>
 <iframe id="frame" title="Contenido"></iframe>
 <script type="module">
   import { UNIVERSE } from "/lib/universe.js";
-  const ROUTES = { dashboard: "/dashboard.html", rrg: "/rotation.html", "rrg-acciones": "/rotation.html", screener: "/screener.html", tecnico: "/tecnico.html", empresa: "/empresa.html", watchlist: "/watchlist.html", cartera: "/cartera.html", fondos: "/fondos.html", modelos: "/modelos.html", rentafija: "/renta-fija.html", backtest: "/backtest.html" };
+  import { ETF_AR } from "/js/cedears.js";
+  const ROUTES = { dashboard: "/dashboard.html", rrg: "/rotation.html", "rrg-acciones": "/rotation.html", screener: "/screener.html", tecnico: "/tecnico.html", empresa: "/empresa.html", watchlist: "/watchlist.html", cartera: "/cartera.html", fondos: "/fondos.html", modelos: "/modelos.html", rentafija: "/renta-fija.html", etf: "/etf.html", backtest: "/backtest.html" };
   const BY_PATH = Object.fromEntries(Object.entries(ROUTES).map(([k, v]) => [v, k]));
   BY_PATH["/fundamentals.html"] = "empresa"; BY_PATH["/index.html"] = "dashboard";
   const frame = document.getElementById("frame"), loader = document.getElementById("loader");
@@ -87,11 +88,18 @@
   window.addEventListener("popstate", () => go());
 
   const q = document.getElementById("q");
-  document.getElementById("tickers").innerHTML = [...UNIVERSE].sort((a, b) => (a[3] === "AR") - (b[3] === "AR")).map((u) => `<option value="${u[5] || u[0]} · ${u[1].replace(/"/g, "&quot;")}">`).join("");
+  document.getElementById("tickers").innerHTML = [...UNIVERSE].sort((a, b) => (a[3] === "AR") - (b[3] === "AR")).map((u) => `<option value="${u[5] || u[0]} · ${u[1].replace(/"/g, "&quot;")}">`).join("") + Object.entries(ETF_AR).map(([t, [, , d]]) => `<option value="${t} · ETF ${d.replace(/"/g, "&quot;")}">`).join("");
   const find = (v) => { v = v.trim().toUpperCase(); const m = v.match(/^([A-Z0-9.\-]+)\s+·/); if (m) v = m[1]; return (UNIVERSE.find((u) => u[0] === v || (u[5] || "").toUpperCase() === v) || UNIVERSE.find((u) => u[1].toUpperCase().includes(v)) || [])[0]; };
-  const open = () => { const s = find(q.value); if (s) { location.hash = "#empresa?s=" + encodeURIComponent(s); q.value = ""; q.blur(); } };
+  const US_ETF = new Set(["VOO", "VTI", "SCHD", "BND", "AGG", "SHY", "IEF", "TLT", "TIP", "LQD", "HYG", "EMB", "BIL", "SGOV", "VNQ", "ARGT", "SOXX", "XBI", "KWEB", "VXUS", "VWO", "IAU"]);
+  const etfOf = (v) => { v = v.trim().toUpperCase().replace(/\s+·.*/, ""); return ETF_AR[v] || US_ETF.has(v) ? v : null; };
+  const open = () => {
+    const e = etfOf(q.value), s = e ? null : find(q.value), raw = q.value.trim().toUpperCase().replace(/\s+·.*/, "");
+    // ETF conocido -> ficha de ETF; empresa del universo -> ficha de empresa; ticker desconocido -> ficha de ETF (si es acción, ofrece ir a la empresa)
+    if (e) location.hash = "#etf?s=" + encodeURIComponent(e); else if (s) location.hash = "#empresa?s=" + encodeURIComponent(s); else if (/^[A-Z0-9.\-]{1,8}$/.test(raw)) location.hash = "#etf?s=" + encodeURIComponent(raw); else return;
+    q.value = ""; q.blur();
+  };
   q.addEventListener("keydown", (e) => { if (e.key === "Enter") open(); });
-  q.addEventListener("change", () => { if (find(q.value) && q.value.includes("·")) open(); });
+  q.addEventListener("change", () => { if ((etfOf(q.value) || find(q.value)) && q.value.includes("·")) open(); });
   go();
 </script>
 </body>

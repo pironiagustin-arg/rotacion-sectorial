@@ -3,6 +3,8 @@
 import { UA, round } from "./_lib.js";
 import { quotes } from "./_screen.js";
 import { SECTOR_ETFS, INDUSTRY_ETFS } from "./_signals.js";
+import { yget } from "./_screen.js";
+import { SOV, schedule } from "../lib/bonds.js";
 
 const MARKET = [
   ["SPY", "S&P 500"], ["QQQ", "Nasdaq 100"], ["DIA", "Dow Jones"], ["IWM", "Russell 2000"], ["^VIX", "VIX"],
@@ -93,6 +95,8 @@ async function histView(req, res) {
 
 // GET /api/overview?view=chart&sym=AAPL&range=5y&interval=1wk -> cierres ajustados (lo usa el backtest desde GitHub Actions)
 async function chartView(req, res) {
+  const sov = SOV.find(([t]) => t === String(req.query.sym || "").toUpperCase());
+  if (sov) return bondTR(res, sov);
   const sym = String(req.query.sym || "").toUpperCase(), range = /^(1y|2y|5y|10y|5d|1mo)$/.test(req.query.range) ? req.query.range : "5y", iv = /^(1d|1wk|1mo)$/.test(req.query.interval) ? req.query.interval : "1wk";
   if (!/^[A-Z0-9.\-^=]{1,15}$/.test(sym)) return res.status(400).json({ error: "Símbolo inválido" });
   const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=${range}&interval=${iv}`, { headers: { "User-Agent": UA } });
@@ -273,7 +277,53 @@ async function rfView(req, res) {
   });
 }
 
+// Bonos soberanos en dólares como serie de "retorno total": precio MEP de BYMA (data912) + cupones y amortizaciones
+// reinvertidos en el mismo bono el día de pago. Permite usarlos en las carteras modelo.
+async function bondTR(res, [t, k]) {
+  const h = await fetch(`https://data912.com/historical/bonds/${t}D`, { headers: { "User-Agent": UA } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!Array.isArray(h) || !h.length) return res.status(404).json({ error: "Sin historia" });
+  const pay = schedule(k).map((c) => [c.d, c.int + c.amort]);
+  let units = 1, pi = 0; const pts = [];
+  for (const b of h) {
+    if (!(b.c > 0)) continue;
+    while (pi < pay.length && pay[pi][0] <= b.date) { if (pts.length) units += (units * pay[pi][1]) / b.c; pi++; }
+    pts.push([Date.parse(b.date + "T20:00:00Z"), round(units * b.c, 4)]);
+  }
+  res.setHeader("Cache-Control", "public, s-maxage=43200");
+  return res.status(200).json({ sym: t, tr: true, pts });
+}
+
+// GET /api/overview?view=etf&sym=SPY -> ficha de un ETF (composición, sectores, bonos, costos y rendimientos) o, si es una
+// acción, solo su sector (lo usan las carteras modelo para la torta por sector).
+async function etfView(req, res) {
+  const sym = String(req.query.sym || "").toUpperCase();
+  if (!/^[A-Z0-9.\-^=]{1,15}$/.test(sym)) return res.status(400).json({ error: "Símbolo inválido" });
+  const r = await yget(`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(sym)}?modules=price,topHoldings,fundPerformance,fundProfile,summaryDetail,defaultKeyStatistics,assetProfile`).then((j) => j?.quoteSummary?.result?.[0] || null).catch(() => null);
+  if (!r) return res.status(404).json({ error: "No encontrado" });
+  const v = (x) => (x && typeof x === "object" ? x.raw ?? null : x ?? null);
+  const pr = r.price || {}, type = pr.quoteType || null;
+  res.setHeader("Cache-Control", "public, s-maxage=43200, stale-while-revalidate=86400");
+  if (type !== "ETF" && type !== "MUTUALFUND") return res.status(200).json({ sym, type, name: pr.longName || pr.shortName, sector: r.assetProfile?.sector || null, industry: r.assetProfile?.industry || null });
+  const th = r.topHoldings || {}, fp = r.fundPerformance || {}, fpr = r.fundProfile || {}, sd = r.summaryDetail || {}, ks = r.defaultKeyStatistics || {};
+  const tr = fp.trailingReturns || {}, bh = th.bondHoldings || {};
+  return res.status(200).json({
+    sym, type, name: pr.longName || pr.shortName, px: v(pr.regularMarketPrice), chg: v(pr.regularMarketChangePercent) != null ? v(pr.regularMarketChangePercent) * 100 : null,
+    family: fpr.family || ks.fundFamily || null, category: fpr.categoryName || ks.category || null, summary: r.assetProfile?.longBusinessSummary || null,
+    er: v(fpr.feesExpensesInvestment?.annualReportExpenseRatio) ?? v(ks.annualReportExpenseRatio), erCat: v(fpr.feesExpensesInvestmentCat?.annualReportExpenseRatio),
+    turnover: v(fpr.feesExpensesInvestment?.annualHoldingsTurnover), aum: v(sd.totalAssets), yld: v(sd.yield), beta3: v(ks.beta3Year), since: v(ks.fundInceptionDate),
+    mix: { stock: v(th.stockPosition), bond: v(th.bondPosition), cash: v(th.cashPosition), other: v(th.otherPosition), pref: v(th.preferredPosition), conv: v(th.convertiblePosition) },
+    holdings: (th.holdings || []).map((h) => ({ s: h.symbol, n: h.holdingName, w: v(h.holdingPercent) })),
+    sectors: (th.sectorWeightings || []).map((o) => Object.entries(o)[0]).map(([k, x]) => [k, v(x)]).filter(([, x]) => x > 0),
+    ratings: (th.bondRatings || []).map((o) => Object.entries(o)[0]).map(([k, x]) => [k, v(x)]).filter(([, x]) => x > 0),
+    bonds: { dur: v(bh.duration), mat: v(bh.maturity), quality: v(bh.creditQuality) },
+    eq: { pe: v(th.equityHoldings?.priceToEarnings), pb: v(th.equityHoldings?.priceToBook) },
+    ret: { asOf: tr.asOfDate?.fmt || null, m1: v(tr.oneMonth), m3: v(tr.threeMonth), ytd: v(tr.ytd), y1: v(tr.oneYear), y3: v(tr.threeYear), y5: v(tr.fiveYear), y10: v(tr.tenYear) },
+    annual: (fp.annualTotalReturns?.returns || []).map((x) => [x.year, v(x.annualValue)]).filter(([, x]) => x != null),
+  });
+}
+
 export default async function handler(req, res) {
+  if (req.query?.view === "etf") return etfView(req, res);
   if (req.query?.view === "rf") return rfView(req, res);
   if (req.query?.view === "regime") return regimeView(req, res);
   if (req.query?.view === "countries") return countriesView(req, res);

@@ -4,6 +4,7 @@ import { startLive } from "/js/live.js";
 import { talkRead } from "/js/talk.js";
 import { fetchArs, arsOf, ratioOf, devTxt } from "/js/ars.js";
 import { mountFundView } from "/js/fundview.js";
+import { ETF_AR } from "/js/cedears.js";
 import { $, esc, toast, loadLocal, saveLocal, state, initSupabase, loadSnapshots, loadOverrides, saveOverride, userMult, userProfW, withMeta, META, loadFund } from "/js/core.js";
 
 const P = { sym: null, rows: [], r: null, hist: null, charts: [] };
@@ -23,7 +24,7 @@ function resolve(q) {
 }
 function initSearch() {
   $("tickers").innerHTML = [...UNIVERSE].sort((a, b) => (a[3] === "AR") - (b[3] === "AR")).map((u) => `<option value="${esc(u[5] || u[0])} · ${esc(u[1])}">`).join("");
-  const goTo = () => { const s = resolve($("q").value); if (s) { history.pushState({}, "", "?s=" + encodeURIComponent(s)); load(s); } else toast("No está en el universo operable desde Argentina"); };
+  const goTo = () => { const e = $("q").value.trim().toUpperCase().replace(/\s+·.*/, ""); if (ETF_AR[e]) { location.href = "/etf.html?s=" + encodeURIComponent(e); return; } const s = resolve($("q").value); if (s) { history.pushState({}, "", "?s=" + encodeURIComponent(s)); load(s); } else toast("No está en el universo operable desde Argentina"); };
   $("go").addEventListener("click", goTo);
   $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") goTo(); });
   $("q").addEventListener("change", () => { if (resolve($("q").value)) goTo(); });

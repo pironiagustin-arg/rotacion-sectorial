@@ -1,6 +1,7 @@
 // Renta fija: soberanos en dólares (TIR, duration, paridad, flujo), Lecaps/Boncaps y bonos de EE.UU.
 import { SOV, metrics } from "/lib/bonds.js";
 import { mountHelp } from "/js/help.js";
+import { enBYMA } from "/js/cedears.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -80,9 +81,9 @@ function renderArs(J) {
 
 function renderUs(J) {
   $("ust").innerHTML = `<div class="ust">${J.ust.map((u) => `<div><span>${u.l}</span><b>${pc(u.y, 2)}</b></div>`).join("")}</div>`;
-  $("etf").innerHTML = `<div class="tw"><table class="rt"><thead><tr><th class="l">ETF</th><th class="l">Qué tiene</th><th title="Duration aproximada: cuánto cae (%) si las tasas suben 1 punto">Duration aprox.</th><th>Precio</th><th>1 mes</th><th>1 año</th></tr></thead><tbody>
-    ${J.etf.map((e) => `<tr><td class="l"><span class="tk">${e.s}</span></td><td class="l">${esc(e.l)}</td><td>${n(e.dur, 1)}</td><td class="bb">$${n(e.px)}</td><td class="${e.m1 >= 0 ? "pos" : "neg"}">${e.m1 == null ? "—" : (e.m1 >= 0 ? "+" : "") + n(e.m1, 1) + "%"}</td><td class="${e.y1 >= 0 ? "pos" : "neg"}">${e.y1 == null ? "—" : (e.y1 >= 0 ? "+" : "") + n(e.y1, 1) + "%"}</td></tr>`).join("")}</tbody></table></div>
-    <div class="note">Rendimiento con dividendos incluidos. Se pueden sumar a las carteras modelo.</div>`;
+  $("etf").innerHTML = `<div class="tw"><table class="rt"><thead><tr><th class="l">ETF</th><th class="l">Qué tiene</th><th class="l">En Argentina</th><th title="Duration aproximada: cuánto cae (%) si las tasas suben 1 punto">Duration aprox.</th><th>Precio</th><th>1 mes</th><th>1 año</th></tr></thead><tbody>
+    ${J.etf.map((e) => `<tr><td class="l"><a class="tk" href="/etf.html?s=${e.s}" style="color:inherit">${e.s}</a></td><td class="l">${esc(e.l)}</td><td class="l">${enBYMA(e.s) ? '<span class="law NY">CEDEAR</span>' : '<span class="law local">No cotiza en BYMA</span>'}</td><td>${n(e.dur, 1)}</td><td class="bb">$${n(e.px)}</td><td class="${e.m1 >= 0 ? "pos" : "neg"}">${e.m1 == null ? "—" : (e.m1 >= 0 ? "+" : "") + n(e.m1, 1) + "%"}</td><td class="${e.y1 >= 0 ? "pos" : "neg"}">${e.y1 == null ? "—" : (e.y1 >= 0 ? "+" : "") + n(e.y1, 1) + "%"}</td></tr>`).join("")}</tbody></table></div>
+    <div class="note">Rendimiento con dividendos incluidos. Ninguno de estos ETFs de bonos cotiza como CEDEAR: se compran con cuenta en EE.UU. Desde Argentina, la renta fija en dólares son los soberanos (pestaña 1), que también se pueden sumar a las carteras modelo.</div>`;
 }
 
 document.querySelectorAll("#tabs [data-t]").forEach((b) => (b.onclick = () => {
