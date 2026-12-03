@@ -165,7 +165,7 @@ async function renderStats() {
   const cmpc = (a, bb, higherBetter = true) => (a == null || bb == null ? "" : (higherBetter ? a >= bb : a <= bb) ? "pos" : "neg");
   const kp = (l, v, sub, cls = "") => `<div><span>${l}</span><b class="${cls}">${v}</b><small>${sub}</small></div>`;
   const beta = s.beta, betaTxt = beta == null ? "" : beta < 0.6 ? "se mueve mucho menos que el mercado" : beta < 0.9 ? "algo más tranquila que el mercado" : beta <= 1.1 ? "se mueve como el mercado" : "amplifica los movimientos del mercado";
-  $("stats").innerHTML = `<div class="row" style="justify-content:space-between"><div><h3>${esc(m.name)}${pf(m.prof)}</h3><p class="sub" style="margin:0">Desde ${S.firstDate.split("-").reverse().join("/")}${realYrs < yrs - 0.2 ? ` (${n1(realYrs, 1)} años: algún activo tiene menos historia)` : ""} · rebalanceo mensual · línea punteada = S&amp;P 500</p></div>${seg}</div>
+  $("stats").innerHTML = `<div class="row" style="justify-content:space-between"><div><h3>${esc(m.name)}${pf(m.prof)}</h3><p class="sub" style="margin:0">Desde ${S.firstDate.split("-").reverse().join("/")}${realYrs < yrs - 0.2 ? ` (${n1(realYrs, 1)} años: algún activo tiene menos historia)` : ""} · rebalanceo mensual · línea punteada = S&amp;P 500</p></div><div class="row">${seg}<button class="btn sm" id="pdfB">⤓ PDF</button></div></div>
     ${S.missing.length ? `<div class="warn" style="margin-top:6px">Sin datos (no se incluyen): ${S.missing.join(", ")}</div>` : ""}
     <div class="kp">
       ${kp("Rendimiento anual", pc(s.cagr), `S&amp;P 500 ${pc(b.cagr)} · total ${pc(s.tot, 0)}`, cmpc(s.cagr, b.cagr))}
@@ -185,6 +185,7 @@ async function renderStats() {
     <div class="sub" style="margin:12px 0 4px"><b>Cada activo</b> en el mismo período</div>
     <table class="cmp"><thead><tr><th class="l">Activo</th><th>Peso</th><th>Rend. anual</th><th>Volatilidad</th><th>Beta</th><th>Máx. caída</th><th>Correlación</th></tr></thead><tbody>
     ${S.assetStats.map((a, i) => `<tr><td class="l"><span class="sw" style="background:${COLORS[m.assets.findIndex(([x]) => x === a.s) % COLORS.length]}"></span>${esc(a.s)}</td><td>${n1(a.w, 0)}%</td><td class="${a.cagr >= 0 ? "pos" : "neg"}">${pc(a.cagr)}</td><td>${n1(a.vol, 1)}%</td><td>${n1(a.beta, 2)}</td><td class="neg">${pc(a.mdd)}</td><td>${n1(a.corr, 2)}</td></tr>`).join("")}</tbody></table>`;
+  P.last = { m, S }; $("pdfB").onclick = () => pdf(m, S);
   bindRng(); bindCharts($("stats")); renderPies(m);
 }
 // ---------- tortas ----------
@@ -197,6 +198,7 @@ function pieHtml(parts, title) {
 }
 async function renderPies(m) {
   const as = m.assets.filter(([s, w]) => s && w > 0), tw = as.reduce((a, [, w]) => a + w, 0) || 1;
+  P.pieA = as.map(([s, w]) => ({ l: CASH.has(s) ? "Liquidez" : s, v: w / tw, c: COLORS[m.assets.findIndex(([x]) => x === s) % COLORS.length] }));
   $("pieA").innerHTML = pieHtml(as.map(([s, w]) => ({ l: CASH.has(s) ? "Liquidez" : s, v: w / tw, c: COLORS[m.assets.findIndex(([x]) => x === s) % COLORS.length] })), "activos"); bindDonut($("pieA"));
   // Solo las acciones se agrupan por sector; ETFs/índices, bonos y liquidez quedan con su ticker
   const agg = new Map(), add = (k, v, c) => { const o = agg.get(k) || { v: 0, c }; o.v += v; agg.set(k, o); };
@@ -209,7 +211,48 @@ async function renderPies(m) {
     add(s, f, c);
   }));
   if (cur() !== m || !$("pieS")) return;
+  P.pieS = [...agg].sort((a, b) => b[1].v - a[1].v).map(([l, o], i) => ({ l, v: o.v, c: COLORS[i % COLORS.length] }));
   $("pieS").innerHTML = pieHtml([...agg].sort((a, b) => b[1].v - a[1].v).map(([l, o], i) => ({ l, v: o.v, c: COLORS[i % COLORS.length] })), "grupos"); bindDonut($("pieS")); // colores distintos para cada porción
+}
+// ---------- PDF de la cartera ----------
+function printLine(dates, sets, { w = 700, h = 210, fmt = (v) => n1(v, 0), zero = false } = {}) {
+  const L = 6, R = 46, T = 6, B = 16, pw = w - L - R, ph = h - T - B, all = sets.flatMap((s) => s.v);
+  let lo = Math.min(...all), hi = zero ? 0 : Math.max(...all); const pad = (hi - lo) * 0.06 || 1; lo -= pad; if (!zero) hi += pad;
+  const X = (i) => L + (i / (dates.length - 1)) * pw, Y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph, step = Math.max(1, Math.floor(dates.length / 500));
+  let g = [0, 1, 2, 3, 4].map((k) => { const t = lo + ((hi - lo) * k) / 4; return `<line x1="${L}" x2="${w - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="#e5e7eb"/><text x="${w - R + 4}" y="${Y(t) + 3}" font-size="8" fill="#6b7280">${fmt(t)}</text>`; }).join("");
+  g += [0, Math.floor(dates.length / 2), dates.length - 1].map((i, j) => `<text x="${X(i)}" y="${h - 3}" font-size="8" fill="#6b7280" text-anchor="${["start", "middle", "end"][j]}">${dates[i].slice(5, 7)}/${dates[i].slice(2, 4)}</text>`).join("");
+  for (const st of sets) { let d = ""; for (let i = 0; i < st.v.length; i += step) d += `${d ? "L" : "M"}${X(i).toFixed(1)},${Y(st.v[i]).toFixed(1)}`; d += `L${X(st.v.length - 1).toFixed(1)},${Y(st.v.at(-1)).toFixed(1)}`;
+    if (st.fill) g += `<path d="${d}L${X(st.v.length - 1)},${Y(0)}L${X(0)},${Y(0)}Z" fill="${st.c}" opacity=".15"/>`;
+    g += `<path d="${d}" fill="none" stroke="${st.c}" stroke-width="${st.w || 1.3}" ${st.dash ? 'stroke-dasharray="4 3"' : ""}/>`; }
+  return `<svg width="100%" viewBox="0 0 ${w} ${h}">${g}</svg>`;
+}
+function pdf(m, S) {
+  const s = S.st, b = S.bst, today = new Date().toLocaleDateString("es-AR"), tw = m.assets.reduce((a, [, w]) => a + (+w || 0), 0) || 1;
+  const where = (x) => (CASH.has(x) ? "Liquidez (0%)" : SOVS.has(x) ? "Bono soberano AR" : enBYMA(x) ? "CEDEAR en BYMA" : "No cotiza en BYMA");
+  const kp = (l, v, sub) => `<div><span>${l}</span><b>${v}</b><span>${sub}</span></div>`;
+  const pie = (parts, t) => (parts?.length ? `<div class="pp">${donut(parts.map((p) => ({ ...p, v: p.v })), 150, { center: [String(parts.length), t] })}<div>${parts.map((p) => `<div class="pl"><i style="background:${p.c}"></i>${esc(p.l)} <b>${n1((p.v / parts.reduce((a, x) => a + x.v, 0)) * 100, 1)}%</b></div>`).join("")}</div></div>` : "");
+  const st = Object.fromEntries(S.assetStats.map((a) => [a.s, a]));
+  const lect = [
+    `Rendimiento anual de ${pc(s.cagr)} contra ${pc(b.cagr)} del S&P 500 en el mismo período, ${s.cagr >= b.cagr ? "por encima" : "por debajo"} del índice.`,
+    `Máxima caída de ${pc(s.mdd)} (S&P 500: ${pc(b.mdd)}): ${Math.abs(s.mdd) < Math.abs(b.mdd) ? "cae menos que el mercado en las bajas" : "cae igual o más que el mercado en las bajas"}.`,
+    `Beta ${n1(s.beta, 2)}: ${s.beta < 0.6 ? "se mueve mucho menos que el mercado" : s.beta < 0.9 ? "algo más tranquila que el mercado" : s.beta <= 1.1 ? "se mueve como el mercado" : "amplifica los movimientos del mercado"}. Correlación ${n1(s.corr, 2)}: ${s.corr > 0.9 ? "poca diversificación respecto del índice" : s.corr > 0.6 ? "diversifica algo" : "diversifica mucho"}.`,
+    `Sharpe ${n1(s.sharpe, 2)} (S&P 500: ${n1(b.sharpe, 2)}): ${s.sharpe >= b.sharpe ? "más rendimiento por unidad de riesgo que el índice" : "menos rendimiento por unidad de riesgo que el índice"}.`,
+  ];
+  $("printRoot").innerHTML = `<div class="rp">
+    <h1>Cartera modelo: ${esc(m.name)}</h1>
+    <div class="sub">Perfil ${PROF[m.prof] || "—"}${m.goal ? " · " + esc(m.goal) : ""} · ${today} · analizada desde ${S.firstDate.split("-").reverse().join("/")} con rebalanceo mensual</div>
+    <h2>Composición</h2>
+    <table><thead><tr><th class="l">Activo</th><th>Peso</th><th class="l">Dónde se compra</th><th>Rend. anual</th><th>Volatilidad</th><th>Beta</th><th>Máx. caída</th></tr></thead><tbody>
+    ${m.assets.filter(([x, w]) => x && w > 0).map(([x, w]) => { const a = st[x]; return `<tr><td class="l"><b>${CASH.has(x) ? "Liquidez" : esc(x)}</b></td><td>${n1((w / tw) * 100, 1)}%</td><td class="l">${where(x)}</td><td>${a ? pc(a.cagr) : "—"}</td><td>${a ? n1(a.vol, 1) + "%" : "—"}</td><td>${a ? n1(a.beta, 2) : "—"}</td><td>${a ? pc(a.mdd) : "—"}</td></tr>`; }).join("")}</tbody></table>
+    <div class="pies2 pb">${pie(P.pieA, "activos")}${pie(P.pieS, "grupos")}</div>
+    <h2>Resultados</h2>
+    <div class="rk">${kp("Rendimiento anual", pc(s.cagr), "S&P 500 " + pc(b.cagr))}${kp("Rendimiento total", pc(s.tot, 0), "S&P 500 " + pc(b.tot, 0))}${kp("Máxima caída", pc(s.mdd), "S&P 500 " + pc(b.mdd))}${kp("Volatilidad anual", n1(s.vol, 1) + "%", "S&P 500 " + n1(b.vol, 1) + "%")}${kp("Beta", n1(s.beta, 2), "contra el S&P 500")}${kp("Sharpe", n1(s.sharpe, 2), "S&P 500 " + n1(b.sharpe, 2))}${kp("Sortino", n1(s.sortino, 2), "S&P 500 " + n1(b.sortino, 2))}${kp("Correlación", n1(s.corr, 2), "con el S&P 500")}</div>
+    <div class="pb"><h2>Valor de US$ 100 invertidos</h2>${printLine(S.dates, [{ v: S.val, c: "#2563eb", w: 1.8 }, { v: S.bv, c: "#9ca3af", dash: true }], { fmt: (v) => "$" + n1(v, 0) })}<div class="l" style="font-size:9px;color:#6b7280">Azul: la cartera · gris punteado: S&P 500</div></div>
+    <div class="pb"><h2>Drawdown (caída desde el máximo)</h2>${printLine(S.dates, [{ v: s.dd, c: "#dc2626", fill: true }, { v: b.dd, c: "#9ca3af", dash: true }], { h: 130, zero: true, fmt: (v) => n1(v, 0) + "%" })}</div>
+    <h2>Lectura</h2><ul>${lect.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+    <div class="foot">Precios ajustados por dividendos (Yahoo Finance; bonos soberanos: precio MEP de BYMA con cupones reinvertidos). Rendimientos pasados no garantizan los futuros. Material de análisis, no constituye recomendación de inversión.</div></div>`;
+  const t = document.title; document.title = `Cartera ${m.name} ${today.replaceAll("/", "-")}`;
+  setTimeout(() => { window.print(); document.title = t; }, 80);
 }
 function bindRng() { $("stats").querySelectorAll("[data-r]").forEach((x) => (x.onclick = () => { P.range = x.dataset.r; saveLocal("mod_range", P.range); renderStats(); renderCmp(); })); }
 async function renderCmp() {
