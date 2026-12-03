@@ -241,7 +241,7 @@ function lynchBox() {
 
 // ---------- Compras de directivos (Form 4, solo compras en el mercado; las ventas no se muestran) ----------
 let INS_DATA = null;
-const TOP_ROLE = /chief executive|ceo\b|chief financial|cfo\b|president|chair|coo\b|chief operating/i;
+const TOP_ROLE = /chief executive|\bceo\b|chief financial|\bcfo\b|(^|[,;&]\s*)president\b|chair|chief operating|\bcoo\b/i; // "EVP and Group President" no cuenta como alta dirección
 function renderIns() {
   const el = ROOT.querySelector("#kfIns"); if (!el) return;
   const go = (j) => {
