@@ -302,6 +302,7 @@ async function etfView(req, res) {
   if (!r) return res.status(404).json({ error: "No encontrado" });
   const v = (x) => (x && typeof x === "object" ? x.raw ?? null : x ?? null);
   const pr = r.price || {}, type = pr.quoteType || null;
+  const tv = type === "ETF" ? await tvHoldings(sym, pr.exchange) : null;
   res.setHeader("Cache-Control", "public, s-maxage=43200, stale-while-revalidate=86400");
   if (type !== "ETF" && type !== "MUTUALFUND") return res.status(200).json({ sym, type, name: pr.longName || pr.shortName, sector: r.assetProfile?.sector || null, industry: r.assetProfile?.industry || null });
   const th = r.topHoldings || {}, fp = r.fundPerformance || {}, fpr = r.fundProfile || {}, sd = r.summaryDetail || {}, ks = r.defaultKeyStatistics || {};
@@ -319,7 +320,24 @@ async function etfView(req, res) {
     eq: { pe: v(th.equityHoldings?.priceToEarnings), pb: v(th.equityHoldings?.priceToBook) },
     ret: { asOf: tr.asOfDate?.fmt || null, m1: v(tr.oneMonth), m3: v(tr.threeMonth), ytd: v(tr.ytd), y1: v(tr.oneYear), y3: v(tr.threeYear), y5: v(tr.fiveYear), y10: v(tr.tenYear) },
     annual: (fp.annualTotalReturns?.returns || []).map((x) => [x.year, v(x.annualValue)]).filter(([, x]) => x != null),
+    tv,
   });
+}
+// Composición del fondo como la muestra TradingView: principales posiciones con peso, cantidad de acciones, valor de mercado
+// y su cambio en el último mes (si el fondo compró o vendió). Viene embebido en el HTML público de la página de holdings.
+async function tvHoldings(sym, yex) {
+  const MAP = { PCX: "AMEX", ASE: "AMEX", NGM: "NASDAQ", NMS: "NASDAQ", NAS: "NASDAQ", NCM: "NASDAQ", BTS: "CBOE", BATS: "CBOE", NYQ: "NYSE" };
+  const order = [...new Set([MAP[yex], "AMEX", "NASDAQ", "CBOE", "NYSE"].filter(Boolean))];
+  for (const ex of order) {
+    const html = await fetch(`https://www.tradingview.com/symbols/${ex}-${encodeURIComponent(sym)}/holdings/`, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "Accept-Language": "en-US" } }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+    const i = html ? html.indexOf('"top_holdings"') : -1; if (i < 0) continue;
+    try {
+      const top = JSON.parse(html.slice(html.indexOf("[", i), html.indexOf("]", i) + 1));
+      const num = (k) => { const m = html.slice(i - 3000, i + 20000).match(new RegExp(`"${k}":(\\d+)`)); return m ? +m[1] : null; };
+      return { ex, date: num("holding_report_date"), count: num("etf_holdings_count"), top: top.map((h) => ({ s: h.symbol ? h.symbol.split(":").pop() : null, x: h.symbol ? h.symbol.split(":")[0] : null, n: h.name, w: h.weight, sh: h.shares, shc: h.shares_change_1m_pct, mv: h.market_value, mvc: h.market_value_change_1m_pct })) };
+    } catch { continue; }
+  }
+  return null;
 }
 
 export default async function handler(req, res) {

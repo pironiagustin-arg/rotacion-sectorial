@@ -143,7 +143,7 @@ async function renderStats() {
       ${kp("Calmar", n1(s.calmar, 2), `rendimiento anual ÷ máxima caída · S&amp;P ${n1(b.calmar, 2)}`, cmpc(s.calmar, b.calmar))}
       ${kp("Correlación con S&amp;P", n1(s.corr, 2), s.corr > 0.9 ? "casi igual al índice: poca diversificación" : s.corr > 0.6 ? "diversifica algo" : "diversifica mucho")}
     </div>
-    <div class="pies"><div><div class="sub"><b>Por activo</b></div><div id="pieA"></div></div><div><div class="sub"><b>Por sector</b> <span title="Mira adentro de cada ETF y reparte su peso según sus sectores">(abriendo los ETFs)</span></div><div id="pieS"><div class="na">Calculando…</div></div></div></div>
+    <div class="pies"><div><div class="sub"><b>Por activo</b></div><div id="pieA"></div></div><div><div class="sub"><b>Por sector</b> <span class="na">(acciones por sector · ETFs, bonos y liquidez por ticker)</span></div><div id="pieS"><div class="na">Calculando…</div></div></div></div>
     <div class="sub" style="margin:4px 0 2px"><b>Valor de US$ 100 invertidos</b></div>
     <div class="ch">${lineChart(S.dates, [{ v: S.val, c: "#3b82f6", w: 2 }, { v: S.bv, c: "#94a3b8", dash: true }], { fmt: (v) => "$" + n1(v, 0) })}</div>
     <div class="sub" style="margin:10px 0 2px"><b>Drawdown</b> (cuánto estuvo debajo de su máximo)</div>
@@ -164,23 +164,18 @@ function pieHtml(parts) {
 async function renderPies(m) {
   const as = m.assets.filter(([s, w]) => s && w > 0), tw = as.reduce((a, [, w]) => a + w, 0) || 1;
   $("pieA").innerHTML = pieHtml(as.map(([s, w]) => ({ l: CASH.has(s) ? "Liquidez" : s, v: w / tw, c: COLORS[m.assets.findIndex(([x]) => x === s) % COLORS.length] })));
-  const agg = new Map(), add = (k, v) => agg.set(k, (agg.get(k) || 0) + v);
+  // Solo las acciones se agrupan por sector; ETFs/índices, bonos y liquidez quedan con su ticker
+  const agg = new Map(), add = (k, v, c) => { const o = agg.get(k) || { v: 0, c }; o.v += v; agg.set(k, o); };
   await Promise.all(as.map(async ([s, w]) => {
-    const f = w / tw;
-    if (CASH.has(s)) return add("Liquidez", f);
-    if (SOVS.has(s)) return add("Bonos Argentina", f);
-    if (/^(IBIT|ETHA|BTC-USD|ETH-USD)$/.test(s)) return add("Cripto", f);
-    const J = await info(s); if (!J) return add("Otros", f);
-    if (J.type === "EQUITY") return add(SEC_ES[secKey(J.sector)] || "Otros", f);
-    const mx = J.mix || {}, st = (mx.stock || 0) + (mx.pref || 0), secs = J.sectors || [], ss = secs.reduce((a, [, x]) => a + x, 0);
-    if (st > 0) { if (ss > 0) for (const [k, x] of secs) add(SEC_ES[k] || "Otros", f * st * (x / ss)); else add("Otros", f * st); }
-    if (mx.bond) add("Bonos", f * (mx.bond + (mx.conv || 0)));
-    if (mx.cash) add("Liquidez", f * mx.cash);
-    if (mx.other) add("Oro y commodities", f * mx.other);
-    if (!st && !mx.bond && !mx.cash && !mx.other) add("Otros", f);
+    const f = w / tw, c = COLORS[m.assets.findIndex(([x]) => x === s) % COLORS.length];
+    if (CASH.has(s)) return add("Liquidez", f, c);
+    if (SOVS.has(s)) return add(s, f, c);
+    const J = await info(s);
+    if (J?.type === "EQUITY") { const sec = SEC_ES[secKey(J.sector)] || "Otros"; return add(sec, f, SEC_COL[sec]); }
+    add(s, f, c);
   }));
   if (cur() !== m || !$("pieS")) return;
-  $("pieS").innerHTML = pieHtml([...agg].map(([l, v]) => ({ l, v, c: SEC_COL[l] || "#475569" })));
+  $("pieS").innerHTML = pieHtml([...agg].sort((a, b) => b[1].v - a[1].v).map(([l, o], i) => ({ l, v: o.v, c: COLORS[i % COLORS.length] }))); // colores distintos para cada porción
 }
 function bindRng() { $("stats").querySelectorAll("[data-r]").forEach((x) => (x.onclick = () => { P.range = x.dataset.r; saveLocal("mod_range", P.range); renderStats(); renderCmp(); })); }
 async function renderCmp() {
