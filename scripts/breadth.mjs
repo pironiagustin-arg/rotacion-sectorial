@@ -92,7 +92,12 @@ syms.forEach((s, i) => { const m = series[i]; if (!m || m.size < 260) return;
   const t = tOf(m); if (!t) return; const v = [...m.values()];
   rows.push({ s, n: META.get(s)?.[1] || s, sec: META.get(s)?.[2], ced: META.get(s)?.[5] || null, score: t.score, trend: t.trend, rs: t.rs, impr: t.impr, contr: t.contr, setup: t.setup, quad: t.quad, rs3w: t.rs3w, rs1m: t.rs1m, rs3m: t.rs3m, rsHi: t.rsHi, ext: t.ext, rsi: t.rsi, e200: t.e200, s50: t.s50, pos: t.pos, d1: ch(v, 1), w1: ch(v, 5), m1: ch(v, 21), m3: ch(v, 63), rsDiff: t.rsDiff, coil: m.ohlc ? coilSetup(m.ohlc) : null, st: sOf(m), al: aOf(m), rsPrev: rsPrevOf(m) }); });
 const eRows = [];
-etfs.forEach((e, i) => { const m = etfSeries[i]; if (!m || m.size < 260) return; const t = tOf(m); const st = sOf(m); if (t) eRows.push({ s: e, al: aOf(m), rsPrev: rsPrevOf(m), trendD: st?.pillars.trendD, trendW: st?.pillars.trendW, rsDiff: t.rsDiff, score: t.score, rsi: t.rsi, e200: t.e200, quad: t.quad, rs3w: t.rs3w, rs1m: t.rs1m, rs3m: t.rs3m, rsHi: t.rsHi }); });
+// Estado del sector = mismo cálculo que el gráfico RRG (JdK RS-Ratio y RS-Momentum diarios, ventanas 20 y 10),
+// así la tabla de Técnico coincide con el RRG. Último punto: Líder / Mejorando / Debilitándose / Rezagado.
+const { rrg: rrgCalc } = await import(pathToFileURL(path.join(ROOT, "api/_lib.js")).href);
+const rrgOf = (m) => { const k = [...m.keys()].filter((d) => spy.has(d)).slice(-130); const pts = rrgCalc(k.map((d) => m.get(d)), k.map((d) => spy.get(d)), k); const p = pts.at(-1), p0 = pts.at(-6);
+  if (!p) return null; return { x: p.x, y: p.y, quad: p.x >= 100 ? (p.y >= 100 ? "lead" : "weak") : p.y >= 100 ? "impr" : "lag", dir: p0 ? (p.x - p0.x >= 0 ? (p.y - p0.y >= 0 ? "ne" : "se") : p.y - p0.y >= 0 ? "nw" : "sw") : null }; };
+etfs.forEach((e, i) => { const m = etfSeries[i]; if (!m || m.size < 260) return; const t = tOf(m); const st = sOf(m); const rq = rrgOf(m); if (t) eRows.push({ s: e, rrg: rq, quadRS: t.quad, al: aOf(m), rsPrev: rsPrevOf(m), trendD: st?.pillars.trendD, trendW: st?.pillars.trendW, rsDiff: t.rsDiff, score: t.score, rsi: t.rsi, e200: t.e200, quad: rq?.quad || t.quad, rs3w: t.rs3w, rs1m: t.rs1m, rs3m: t.rs3m, rsHi: t.rsHi }); });
 // RS rating 1-99: percentil del rendimiento ponderado. Acciones contra acciones; ETF de sectores/subsectores contra ETF
 // (antes se mezclaban: un ETF diversificado nunca puede llegar a los extremos de una acción individual).
 const pctl = (arr) => [...arr].sort((a, b) => a.rsDiff - b.rsDiff).forEach((r, i, a) => (r.rsr = Math.max(1, Math.round(((i + 1) / a.length) * 99))));

@@ -304,7 +304,7 @@ const SECQ_TXT = { lead: ["Líder", "#22c55e"], impr: ["Mejorando", "#3b82f6"], 
 function fillSector() {
   const el = document.getElementById("ktSec"); if (!el) return;
   const go = (j) => { const r = j?.rows?.find((x) => x.s === D.symbol); const sx = r && j.sectors.find((x) => x.sec === r.sec); if (!sx) { el.innerHTML = '<span class="dim">Sector: sin datos</span>'; return; }
-    const ok2 = sx.quad === "lead" || (sx.quad === "impr" && sx.trendW), t = sx.quad === "impr" && !sx.trendW ? ["Vigilar (sin tendencia semanal)", "#94a3b8"] : SECQ_TXT[sx.quad];
+    const ok2 = (sx.quad === "lead" || sx.quad === "impr") && sx.trendW, t = (sx.quad === "lead" || sx.quad === "impr") && !sx.trendW ? ["Vigilar (sin tendencia semanal)", "#94a3b8"] : SECQ_TXT[sx.quad];
     el.innerHTML = `<span class="ck ${ok2 ? "y" : "n"}">${ok2 ? "✓" : "✗"}</span> Sector (${sx.etf}): <b style="color:${t[1]}">${t[0]}</b>${ok2 ? "" : " · no se compra en sectores débiles"}`; };
   if (TECH_DATA) return go(TECH_DATA);
   fetch("/data/tech.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).then((j) => { TECH_DATA = j; go(j); }).catch(() => {});
