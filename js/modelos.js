@@ -4,7 +4,7 @@
 import { $, esc, state, initSupabase, loadOverrides, saveOverride, loadLocal, saveLocal, toast } from "/js/core.js";
 import { enBYMA } from "/js/cedears.js";
 import { SOV } from "/lib/bonds.js";
-import { donut, SEC_ES } from "/js/donut.js";
+import { donut, bindDonut, SEC_ES } from "/js/donut.js";
 
 const RF = 4.3; // tasa libre de riesgo anual (%) para Sharpe y Sortino
 const BENCH = "SPY";
@@ -108,20 +108,54 @@ function renderEditor() {
   $("dupB").onclick = async () => { read(); const c = { ...JSON.parse(JSON.stringify(m)), id: "m" + Date.now(), name: m.name + " (copia)" }; P.models.push(c); P.sel = c.id; await persist(); renderAll(); };
   $("delB").onclick = async () => { if (!confirm(`¿Borrar "${m.name}"?`)) return; P.models = P.models.filter((x) => x.id !== m.id); P.sel = P.models[0]?.id; await persist(); renderAll(); };
 }
-function lineChart(dates, sets, { h = 220, fmt = (v) => n1(v, 0), zero = false } = {}) {
-  const W = Math.max(320, $("stats").clientWidth - 34), L = 8, R = 48, T = 8, B = 20, pw = W - L - R, ph = h - T - B;
+// Gráfico de líneas con cruz al estilo TradingView: al pasar el mouse marca la fecha abajo, el valor a la derecha
+// y muestra en una etiqueta el valor de cada serie ese día.
+const LC = [];
+function lineChart(dates, sets, { h = 220, fmt = (v) => n1(v, 0), tf = fmt, zero = false } = {}) {
+  const W = Math.max(320, $("stats").clientWidth - 34), L = 8, R = 70, T = 8, B = 22, pw = W - L - R, ph = h - T - B;
   const all = sets.flatMap((s) => s.v); let lo = Math.min(...all), hi = Math.max(...all); if (zero) hi = 0; const pad = (hi - lo) * 0.06 || 1; lo -= pad; if (!zero) hi += pad;
   const X = (i) => L + (i / (dates.length - 1)) * pw, Y = (v) => T + (1 - (v - lo) / (hi - lo)) * ph;
   const ticks = [0, 1, 2, 3, 4].map((k) => lo + ((hi - lo) * k) / 4);
-  const step = Math.max(1, Math.floor(dates.length / 400));
-  let g = ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--border)"/><text x="${W - R + 6}" y="${Y(t) + 3}">${fmt(t)}</text>`).join("");
-  g += [0, Math.floor(dates.length / 2), dates.length - 1].map((i, j) => `<text x="${X(i)}" y="${h - 5}" text-anchor="${["start", "middle", "end"][j]}">${dates[i].slice(5, 7)}/${dates[i].slice(2, 4)}</text>`).join("");
+  const step = Math.max(1, Math.floor(dates.length / 600));
+  let g = ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--border)"/><text x="${W - R + 6}" y="${Y(t) + 3}">${tf(t)}</text>`).join("");
+  g += [0, Math.floor(dates.length / 2), dates.length - 1].map((i, j) => `<text x="${X(i)}" y="${h - 6}" text-anchor="${["start", "middle", "end"][j]}">${dates[i].slice(5, 7)}/${dates[i].slice(2, 4)}</text>`).join("");
   for (const s of sets) { let d = ""; for (let i = 0; i < s.v.length; i += step) d += `${d ? "L" : "M"}${X(i).toFixed(1)},${Y(s.v[i]).toFixed(1)}`; d += `L${X(s.v.length - 1).toFixed(1)},${Y(s.v.at(-1)).toFixed(1)}`;
     if (s.fill) g += `<path d="${d}L${X(s.v.length - 1)},${Y(zero ? 0 : lo)}L${X(0)},${Y(zero ? 0 : lo)}Z" fill="${s.c}" opacity=".18"/>`;
     g += `<path d="${d}" fill="none" stroke="${s.c}" stroke-width="${s.w || 1.6}" ${s.dash ? 'stroke-dasharray="4 3"' : ""}/>`; }
-  return `<svg width="${W}" height="${h}">${g}</svg>`;
+  // capa de la cruz (oculta hasta que entra el mouse)
+  g += `<g class="xh" style="display:none"><line class="xv" y1="${T}" y2="${T + ph}" stroke="#94a3b8" stroke-dasharray="3 3"/><line class="xhl" x1="${L}" x2="${W - R}" stroke="#94a3b8" stroke-dasharray="3 3"/>
+    ${sets.map((st, k) => `<circle class="xd${k}" r="4" fill="${st.c}" stroke="var(--panel)" stroke-width="2"/>`).join("")}
+    <rect class="xyb" x="${W - R + 2}" width="${R - 4}" height="18" rx="4" fill="#334155"/><text class="xyt" x="${W - R / 2}" text-anchor="middle" style="fill:#fff;font-weight:600"></text>
+    <rect class="xxb" y="${h - 19}" width="64" height="18" rx="4" fill="#334155"/><text class="xxt" y="${h - 6}" text-anchor="middle" style="fill:#fff;font-weight:600"></text></g>
+    <rect class="xhit" x="${L}" y="${T}" width="${pw}" height="${ph}" fill="transparent"/>`;
+  LC.push({ dates, sets, X, Y, L, pw, R, W, h, fmt });
+  return `<div class="lc" data-k="${LC.length - 1}" style="position:relative"><svg width="${W}" height="${h}">${g}</svg><div class="xtip"></div></div>`;
+}
+function bindCharts(root) {
+  root.querySelectorAll(".lc").forEach((el) => {
+    const C = LC[+el.dataset.k], svg = el.querySelector("svg"), gx = svg.querySelector(".xh"), tip = el.querySelector(".xtip");
+    const move = (e) => {
+      const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+      const i = Math.max(0, Math.min(C.dates.length - 1, Math.round(((mx - C.L) / C.pw) * (C.dates.length - 1)))), x = C.X(i);
+      gx.style.display = ""; tip.style.display = "block";
+      gx.querySelector(".xv").setAttribute("x1", x); gx.querySelector(".xv").setAttribute("x2", x);
+      const v0 = C.sets[0].v[i], yv = Math.max(8, Math.min(C.h - 30, my));
+      gx.querySelector(".xhl").setAttribute("y1", yv); gx.querySelector(".xhl").setAttribute("y2", yv);
+      // valor del eje Y donde está el mouse (como TradingView)
+      const inv = (y) => { const a = C.Y(0), b = C.Y(1); return (y - a) / (b - a); };
+      gx.querySelector(".xyb").setAttribute("y", yv - 9); gx.querySelector(".xyt").setAttribute("y", yv + 4); gx.querySelector(".xyt").textContent = C.fmt(inv(yv));
+      const d = C.dates[i], xt = Math.max(32, Math.min(C.W - C.R - 32, x));
+      gx.querySelector(".xxb").setAttribute("x", xt - 32); gx.querySelector(".xxt").setAttribute("x", xt); gx.querySelector(".xxt").textContent = `${d.slice(8)}/${d.slice(5, 7)}/${d.slice(2, 4)}`;
+      C.sets.forEach((st, k) => { const c = gx.querySelector(".xd" + k); c.setAttribute("cx", x); c.setAttribute("cy", C.Y(st.v[i])); });
+      tip.innerHTML = C.sets.map((st) => `<div><span style="background:${st.c}"></span>${st.name || ""}<b>${C.fmt(st.v[i])}</b></div>`).join("");
+      const tw = tip.offsetWidth; tip.style.left = (x + 14 + tw > C.W - C.R ? x - tw - 14 : x + 14) + "px"; tip.style.top = "6px";
+    };
+    svg.querySelector(".xhit").addEventListener("mousemove", move);
+    svg.querySelector(".xhit").addEventListener("mouseleave", () => { gx.style.display = "none"; tip.style.display = "none"; });
+  });
 }
 async function renderStats() {
+  LC.length = 0;
   const m = cur(); if (!m) { $("stats").innerHTML = ""; return; }
   $("stats").innerHTML = `<div class="na">Calculando…</div>`;
   const S = await simulate(m); if (cur() !== m) return;
@@ -145,25 +179,25 @@ async function renderStats() {
     </div>
     <div class="pies"><div><div class="sub"><b>Por activo</b></div><div id="pieA"></div></div><div><div class="sub"><b>Por sector</b> <span class="na">(acciones por sector · ETFs, bonos y liquidez por ticker)</span></div><div id="pieS"><div class="na">Calculando…</div></div></div></div>
     <div class="sub" style="margin:4px 0 2px"><b>Valor de US$ 100 invertidos</b></div>
-    <div class="ch">${lineChart(S.dates, [{ v: S.val, c: "#3b82f6", w: 2 }, { v: S.bv, c: "#94a3b8", dash: true }], { fmt: (v) => "$" + n1(v, 0) })}</div>
+    <div class="ch">${lineChart(S.dates, [{ v: S.val, c: "#3b82f6", w: 2, name: esc(m.name) }, { v: S.bv, c: "#94a3b8", dash: true, name: "S&amp;P 500" }], { fmt: (v) => "US$ " + n1(v, 1), tf: (v) => "$" + n1(v, 0), h: 300 })}</div>
     <div class="sub" style="margin:10px 0 2px"><b>Drawdown</b> (cuánto estuvo debajo de su máximo)</div>
-    <div class="ch">${lineChart(S.dates, [{ v: s.dd, c: "#ef4444", fill: true }, { v: b.dd, c: "#94a3b8", dash: true, w: 1.2 }], { h: 140, zero: true, fmt: (v) => n1(v, 0) + "%" })}</div>
+    <div class="ch">${lineChart(S.dates, [{ v: s.dd, c: "#ef4444", fill: true, name: esc(m.name) }, { v: b.dd, c: "#94a3b8", dash: true, w: 1.2, name: "S&amp;P 500" }], { h: 170, zero: true, fmt: (v) => n1(v, 1) + "%" })}</div>
     <div class="sub" style="margin:12px 0 4px"><b>Cada activo</b> en el mismo período</div>
     <table class="cmp"><thead><tr><th class="l">Activo</th><th>Peso</th><th>Rend. anual</th><th>Volatilidad</th><th>Beta</th><th>Máx. caída</th><th>Correlación</th></tr></thead><tbody>
     ${S.assetStats.map((a, i) => `<tr><td class="l"><span class="sw" style="background:${COLORS[m.assets.findIndex(([x]) => x === a.s) % COLORS.length]}"></span>${esc(a.s)}</td><td>${n1(a.w, 0)}%</td><td class="${a.cagr >= 0 ? "pos" : "neg"}">${pc(a.cagr)}</td><td>${n1(a.vol, 1)}%</td><td>${n1(a.beta, 2)}</td><td class="neg">${pc(a.mdd)}</td><td>${n1(a.corr, 2)}</td></tr>`).join("")}</tbody></table>`;
-  bindRng(); renderPies(m);
+  bindRng(); bindCharts($("stats")); renderPies(m);
 }
 // ---------- tortas ----------
 const SEC_COL = { Tecnología: "#3b82f6", Financiero: "#22c55e", Salud: "#f472b6", "Consumo discrecional": "#f59e0b", "Consumo básico": "#84cc16", Energía: "#ef4444", Industrial: "#94a3b8", Materiales: "#a16207", "Servicios públicos": "#14b8a6", "Bienes raíces": "#c084fc", Comunicaciones: "#38bdf8", "Bonos Argentina": "#fde047", "Bonos": "#4ade80", "Oro y commodities": "#eab308", Liquidez: "#64748b", Cripto: "#fb923c", "Otros": "#475569" };
 const info = (s) => { if (!P.info) P.info = new Map(); if (!P.info.has(s)) P.info.set(s, fetch(`/api/overview?view=etf&sym=${encodeURIComponent(s)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)); return P.info.get(s); };
 const secKey = (x) => String(x || "").toLowerCase().replace(/ /g, "_").replace("real_estate", "realestate");
-function pieHtml(parts) {
+function pieHtml(parts, title) {
   parts = parts.filter((p) => p.v > 0.0005).sort((a, b) => b.v - a.v); const tot = parts.reduce((a, p) => a + p.v, 0) || 1;
-  return `<div class="pie">${donut(parts, 140)}<div class="lg">${parts.map((p) => `<div><span style="background:${p.c}"></span>${esc(p.l)}<b>${n1((p.v / tot) * 100, 1)}%</b></div>`).join("")}</div></div>`;
+  return `<div class="pie">${donut(parts.map((p) => ({ ...p, v: p.v / tot })), 230, { center: [String(parts.length), title] })}<div class="lg">${parts.map((p, i) => `<div data-i="${i}"><span style="background:${p.c}"></span><em>${esc(p.l)}</em><b>${n1((p.v / tot) * 100, 1)}%</b></div>`).join("")}</div></div>`;
 }
 async function renderPies(m) {
   const as = m.assets.filter(([s, w]) => s && w > 0), tw = as.reduce((a, [, w]) => a + w, 0) || 1;
-  $("pieA").innerHTML = pieHtml(as.map(([s, w]) => ({ l: CASH.has(s) ? "Liquidez" : s, v: w / tw, c: COLORS[m.assets.findIndex(([x]) => x === s) % COLORS.length] })));
+  $("pieA").innerHTML = pieHtml(as.map(([s, w]) => ({ l: CASH.has(s) ? "Liquidez" : s, v: w / tw, c: COLORS[m.assets.findIndex(([x]) => x === s) % COLORS.length] })), "activos"); bindDonut($("pieA"));
   // Solo las acciones se agrupan por sector; ETFs/índices, bonos y liquidez quedan con su ticker
   const agg = new Map(), add = (k, v, c) => { const o = agg.get(k) || { v: 0, c }; o.v += v; agg.set(k, o); };
   await Promise.all(as.map(async ([s, w]) => {
@@ -175,7 +209,7 @@ async function renderPies(m) {
     add(s, f, c);
   }));
   if (cur() !== m || !$("pieS")) return;
-  $("pieS").innerHTML = pieHtml([...agg].sort((a, b) => b[1].v - a[1].v).map(([l, o], i) => ({ l, v: o.v, c: COLORS[i % COLORS.length] }))); // colores distintos para cada porción
+  $("pieS").innerHTML = pieHtml([...agg].sort((a, b) => b[1].v - a[1].v).map(([l, o], i) => ({ l, v: o.v, c: COLORS[i % COLORS.length] })), "grupos"); bindDonut($("pieS")); // colores distintos para cada porción
 }
 function bindRng() { $("stats").querySelectorAll("[data-r]").forEach((x) => (x.onclick = () => { P.range = x.dataset.r; saveLocal("mod_range", P.range); renderStats(); renderCmp(); })); }
 async function renderCmp() {

@@ -4,7 +4,7 @@ import { UA, round } from "./_lib.js";
 import { quotes } from "./_screen.js";
 import { SECTOR_ETFS, INDUSTRY_ETFS } from "./_signals.js";
 import { yget } from "./_screen.js";
-import { SOV, schedule } from "../lib/bonds.js";
+import { SOV, SUB, schedule } from "../lib/bonds.js";
 
 const MARKET = [
   ["SPY", "S&P 500"], ["QQQ", "Nasdaq 100"], ["DIA", "Dow Jones"], ["IWM", "Russell 2000"], ["^VIX", "VIX"],
@@ -268,9 +268,19 @@ async function rfView(req, res) {
   const ETF = [["SHY", "Tesoro 1-3 años", 1.9], ["IEF", "Tesoro 7-10 años", 7.1], ["TLT", "Tesoro 20+ años", 16], ["TIP", "Tesoro ajustado por inflación", 6.5], ["BND", "Bonos EE.UU. total", 5.8], ["LQD", "Corporativos grado inversión", 8.3], ["HYG", "Corporativos alto rendimiento", 3.2], ["EMB", "Emergentes en dólares", 7]];
   const [bonds, letras, rp, ...us] = await Promise.all([j("https://data912.com/live/arg_bonds"), j("https://api.argentinadatos.com/v1/finanzas/letras"), j("https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais/ultimo"), ...UST.map(([s]) => ych(s)), ...ETF.map(([s]) => ych(s))]);
   const px = {}; for (const b of bonds || []) if (/D$/.test(b.symbol)) px[b.symbol.slice(0, -1)] = { c: b.c, chg: b.pct_change, v: b.v };
+  // Subsoberanos: precio MEP de BYMA; si no tiene especie en dólares, el precio en pesos convertido al MEP implícito (AL30/GD30)
+  const raw = Object.fromEntries((bonds || []).map((b) => [b.symbol, b]));
+  const meps = [["AL30", "AL30D"], ["GD30", "GD30D"]].map(([a, d]) => (raw[a]?.c && raw[d]?.c ? raw[a].c / raw[d].c : null)).filter(Boolean);
+  const mep = meps.length ? meps.reduce((a, b) => a + b, 0) / meps.length : null;
+  const sub = {};
+  for (const [t, , ms, ps] of SUB) {
+    const d = ms && raw[ms], a = raw[ps];
+    if (d?.c) sub[t] = { c: d.c, chg: d.pct_change, v: d.v };
+    else if (a?.c && mep) sub[t] = { c: a.c / mep, chg: a.pct_change, v: a.v, conv: true };
+  }
   res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=900");
   return res.status(200).json({
-    sov: px, letras: letras?.letras || [], letrasAt: letras?.fechaActualizacion || null, riesgoPais: rp,
+    sov: px, sub, mep, letras: letras?.letras || [], letrasAt: letras?.fechaActualizacion || null, riesgoPais: rp,
     ust: UST.map(([s, l], i) => ({ s, l, y: us[i]?.px ?? null, m1: us[i] && us[i].px != null ? null : null })),
     etf: ETF.map(([s, l, dur], i) => ({ s, l, dur, px: us[UST.length + i]?.px ?? null, y1: us[UST.length + i]?.y1 ?? null, m1: us[UST.length + i]?.m1 ?? null })),
     at: Date.now(),

@@ -35,13 +35,20 @@
 <main>
   <div class="head"><h1>Renta fija</h1><span class="dim2" id="asof"></span></div>
   <div class="kpis" id="kpis"></div>
-  <div class="tabs" id="tabs"><button data-t="usd" class="on">Soberanos en dólares</button><button data-t="ars">Pesos · Lecaps</button><button data-t="us">EE.UU.</button></div>
+  <div class="tabs" id="tabs"><button data-t="usd" class="on">Soberanos en dólares</button><button data-t="prov">Provincias</button><button data-t="ars">Pesos · Lecaps</button><button data-t="us">EE.UU.</button></div>
 
   <div class="pane on" data-p="usd">
     <div class="bento">
       <section class="tile s12" data-help="curve"><div class="lbl"><span>Curva · TIR vs duration</span></div><div class="ycurve" id="curveUsd"></div></section>
       <section class="tile s12" data-help="sov"><div class="lbl"><span>Bonos</span></div><div id="sov" class="loading">Cargando…</div></section>
-      <section class="tile s12" data-help="calc"><div class="lbl"><span>Calculadora de flujo</span></div><div id="calc"></div></section>
+      <div class="s12" id="calcU"><section class="tile" data-help="calc" id="calcTile"><div class="lbl"><span>Calculadora de flujo</span></div><div id="calc"></div></section></div>
+    </div>
+  </div>
+  <div class="pane" data-p="prov">
+    <div class="bento">
+      <section class="tile s12" data-help="sub"><div class="lbl"><span>Curva · provincias vs Nación</span></div><div class="ycurve" id="curveSub"></div></section>
+      <section class="tile s12" data-help="sov"><div class="lbl"><span>Bonos provinciales en dólares</span></div><div id="subT" class="loading">Cargando…</div></section>
+      <div class="s12" id="calcS"></div>
     </div>
   </div>
   <div class="pane" data-p="ars">

@@ -1,5 +1,5 @@
 // Renta fija: soberanos en dólares (TIR, duration, paridad, flujo), Lecaps/Boncaps y bonos de EE.UU.
-import { SOV, metrics } from "/lib/bonds.js";
+import { SOV, metrics, SUB, SUB_TERMS, metricsT } from "/lib/bonds.js";
 import { mountHelp } from "/js/help.js";
 import { enBYMA } from "/js/cedears.js";
 
@@ -13,7 +13,12 @@ const D = { sel: "GD30", amt: 10000 };
 const okL = (a) => (a || []).filter((x) => x.temPorcentaje >= 0.8 && x.diasAlVencimiento > 0 && x.diasAlVencimiento <= 800);
 
 // Gráfico de dispersión con etiquetas (curva de rendimientos)
-function scatter(el, pts, { xl, yl, xf = (v) => n(v, 1), yf = (v) => n(v, 1) + "%", fit = true }) {
+// Recta logarítmica TIR = a + b·ln(duration) (forma típica de una curva de bonos)
+function fitLog(pts) {
+  const lx = pts.map((p) => Math.log(Math.max(0.05, p.x))), ys = pts.map((p) => p.y), my = ys.reduce((a, b) => a + b, 0) / ys.length, mx = lx.reduce((a, b) => a + b, 0) / lx.length;
+  const b = lx.reduce((a, v, i) => a + (v - mx) * (ys[i] - my), 0) / (lx.reduce((a, v) => a + (v - mx) ** 2, 0) || 1); return { a: my - b * mx, b };
+}
+function scatter(el, pts, { xl, yl, xf = (v) => n(v, 1), yf = (v) => n(v, 1) + "%", fit = true, ref = null, refLabel = "" }) {
   const W = Math.max(320, el.clientWidth), H = 300, L = 44, R = 18, T = 14, B = 34, pw = W - L - R, ph = H - T - B;
   const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
   let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); const px = (x1 - x0) * 0.08 || 1, py = (y1 - y0) * 0.15 || 1;
@@ -24,11 +29,11 @@ function scatter(el, pts, { xl, yl, xf = (v) => n(v, 1), yf = (v) => n(v, 1) + "
   for (let k = 0; k <= 4; k++) { const v = x0 + ((x1 - x0) * k) / 4; g += `<text x="${X(v)}" y="${H - 16}" text-anchor="middle">${xf(v)}</text>`; }
   g += `<text x="${L + pw / 2}" y="${H - 2}" text-anchor="middle">${xl}</text><text x="12" y="${T + ph / 2}" transform="rotate(-90 12 ${T + ph / 2})" text-anchor="middle">${yl}</text>`;
   // curva ajustada (logarítmica) para ver qué bono queda arriba (barato) o abajo (caro)
-  if (fit && pts.length >= 4) {
-    const lx = pts.map((p) => Math.log(Math.max(0.05, p.x))), my = ys.reduce((a, b) => a + b, 0) / ys.length, mx = lx.reduce((a, b) => a + b, 0) / lx.length;
-    const b = lx.reduce((a, v, i) => a + (v - mx) * (ys[i] - my), 0) / (lx.reduce((a, v) => a + (v - mx) ** 2, 0) || 1), a = my - b * mx;
+  if (ref || (fit && pts.length >= 4)) {
+    const { a, b } = ref || fitLog(pts);
     let d = ""; for (let i = 0; i <= 40; i++) { const mn = Math.min(...xs), mxx = Math.max(...xs), xv = Math.max(0.05, mn + ((mxx - mn) * i) / 40); d += `${i ? "L" : "M"}${X(xv).toFixed(1)},${Y(a + b * Math.log(xv)).toFixed(1)}`; }
     g += `<path d="${d}" fill="none" stroke="#475569" stroke-dasharray="4 4"/>`;
+    if (refLabel) { const xv = Math.max(...xs); g += `<text x="${X(xv) - 4}" y="${Y(a + b * Math.log(xv)) - 6}" text-anchor="end">${refLabel}</text>`; }
     pts.forEach((p) => (p.res = p.y - (a + b * Math.log(Math.max(0.05, p.x)))));
   }
   const placed = [];
@@ -55,18 +60,30 @@ function renderSov(rows) {
   $("sov").innerHTML = `<div class="tw"><table class="rt"><thead><tr><th class="l">Bono</th><th>Precio US$</th><th>Var. día</th><th>TIR</th><th title="Positivo = rinde más que la curva (relativamente barato)">vs curva</th><th>Duration</th><th>Paridad</th><th title="Cupón anual ÷ precio">Rend. corriente</th><th>Cupón</th><th>Próximo pago</th><th>Vence</th></tr></thead><tbody>
     ${rows.map((r) => { const rr = res.get(r.s); return `<tr data-b="${r.s}" class="${r.s === D.sel ? "sel" : ""}"><td class="l"><span class="tk">${r.s}</span><span class="law ${r.law}">${r.law === "NY" ? "Ley NY" : "Ley local"}</span></td><td class="bb">${n(r.px.c)}</td><td class="${r.px.chg >= 0 ? "pos" : "neg"}">${r.px.chg >= 0 ? "+" : ""}${n(r.px.chg)}%</td><td class="bb">${pc(r.m.tir, 2)}</td><td class="${rr > 0.25 ? "pos" : rr < -0.25 ? "neg" : "dim"}">${rr == null ? "—" : (rr > 0 ? "+" : "") + n(rr, 2)}</td><td>${n(r.m.mdur, 2)}</td><td>${pc(r.m.parity)}</td><td>${pc(r.m.cy, 2)}</td><td>${pc(r.m.rate, 3)}</td><td>${dt(r.m.next)} · US$ ${n(r.m.nextAmt, 2)}</td><td>${dt(r.m.maturity)}</td></tr>`; }).join("")}</tbody></table></div>
     <div class="note">Precio en dólares MEP por 100 nominales originales (BYMA). Pagan el 9 de enero y el 9 de julio. Tocá un bono para ver su flujo.</div>`;
-  $("sov").querySelectorAll("[data-b]").forEach((tr) => (tr.onclick = () => { D.sel = tr.dataset.b; renderSov(rows); renderCalc(rows); $("calc").scrollIntoView({ behavior: "smooth", block: "nearest" }); }));
+  $("sov").querySelectorAll("[data-b]").forEach((tr) => (tr.onclick = () => { D.sel = tr.dataset.b; renderSov(rows); renderCalc(D.all); $("calc").scrollIntoView({ behavior: "smooth", block: "nearest" }); }));
+}
+
+function renderSub(sub, sovRows) {
+  if (!sub.length) { $("subT").innerHTML = '<div class="dim">Sin precios.</div>'; return; }
+  const gd = sovRows.filter((r) => r.law === "NY").map((r) => ({ x: r.m.mdur, y: r.m.tir }));
+  const ref = gd.length >= 3 ? fitLog(gd) : null, prima = (r) => (ref ? r.m.tir - (ref.a + ref.b * Math.log(Math.max(0.05, r.m.mdur))) : null);
+  scatter($("curveSub"), sub.map((r) => ({ x: r.m.mdur, y: r.m.tir, l: r.s, c: "#a78bfa" })), { xl: "Duration modificada (años)", yl: "TIR anual", ref, refLabel: "Nación ley NY" });
+  $("subT").className = "";
+  $("subT").innerHTML = `<div class="tw"><table class="rt"><thead><tr><th class="l">Bono</th><th class="l">Provincia</th><th>Precio US$</th><th>Var. día</th><th>TIR</th><th title="TIR del bono menos la de un Global de la Nación con la misma duration">Prima vs Nación</th><th>Duration</th><th>Paridad</th><th>Cupón</th><th>Próximo pago</th><th>Vence</th></tr></thead><tbody>
+    ${[...sub].sort((a, b) => b.m.tir - a.m.tir).map((r) => { const p = prima(r); return `<tr data-b="${r.s}" class="${r.s === D.sel ? "sel" : ""}"><td class="l"><span class="tk">${r.s}</span><span class="law ${r.law === "local" ? "local" : "NY"}">${r.law === "local" ? "Ley local" : "Ley " + r.law}</span></td><td class="l">${esc(r.prov)}${r.gar ? ` <span class="dim" title="Garantía especial">· ${esc(r.gar)}</span>` : ""}</td><td class="bb">${n(r.px.c)}${r.px.conv ? '<span class="dim" title="Sin especie en dólares: precio en pesos convertido al MEP">*</span>' : ""}</td><td class="${r.px.chg >= 0 ? "pos" : "neg"}">${r.px.chg >= 0 ? "+" : ""}${n(r.px.chg)}%</td><td class="bb">${pc(r.m.tir, 2)}</td><td class="${p == null ? "dim" : p > 0 ? "pos" : "neg"}">${p == null ? "—" : (p > 0 ? "+" : "") + n(p, 2) + " pp"}</td><td>${n(r.m.mdur, 2)}</td><td>${pc(r.m.parity)}</td><td>${pc(r.m.rate, 2)}</td><td>${dt(r.m.next)} · US$ ${n(r.m.nextAmt, 2)}</td><td>${dt(r.m.maturity)}</td></tr>`; }).join("")}</tbody></table></div>
+    <div class="note">Precio en dólares MEP por 100 nominales originales (BYMA). * sin especie en dólares: precio en pesos al MEP implícito. Prima = cuánto más rinde que la Nación al mismo plazo. Tocá un bono para ver su flujo en la calculadora.</div>`;
+  $("subT").querySelectorAll("[data-b]").forEach((tr) => (tr.onclick = () => { D.sel = tr.dataset.b; renderSub(sub, sovRows); renderCalc(D.all); $("calcS").scrollIntoView({ behavior: "smooth", block: "nearest" }); }));
 }
 
 function renderCalc(rows) {
   const r = rows.find((x) => x.s === D.sel) || rows[0]; if (!r) return;
   const vn = (D.amt / r.px.c) * 100, tot = r.m.flows.reduce((a, f) => a + f.total, 0) * (vn / 100);
-  $("calc").innerHTML = `<div class="calc"><label>Bono<select id="cB">${rows.map((x) => `<option ${x.s === r.s ? "selected" : ""}>${x.s}</option>`).join("")}</select></label><label>Monto a invertir (US$)<input type="number" id="cA" value="${D.amt}" step="100" min="0"></label></div>
+  $("calc").innerHTML = `<div class="calc"><label>Bono<select id="cB"><optgroup label="Nación">${rows.filter((x) => !x.prov).map((x) => `<option ${x.s === r.s ? "selected" : ""}>${x.s}</option>`).join("")}</optgroup><optgroup label="Provincias">${rows.filter((x) => x.prov).map((x) => `<option value="${x.s}" ${x.s === r.s ? "selected" : ""}>${x.s} · ${esc(x.prov)}</option>`).join("")}</optgroup></select></label><label>Monto a invertir (US$)<input type="number" id="cA" value="${D.amt}" step="100" min="0"></label></div>
     <div class="sum"><div><span>Nominales que comprás</span><b>${n(vn, 0)}</b></div><div><span>Vas a cobrar en total</span><b class="pos">US$ ${n(tot, 0)}</b></div><div><span>Ganancia si lo tenés hasta el final</span><b class="pos">US$ ${n(tot - D.amt, 0)} (${pc((tot / D.amt - 1) * 100, 0)})</b></div><div><span>TIR</span><b>${pc(r.m.tir, 2)}</b></div></div>
     <div class="tw"><table class="rt"><thead><tr><th class="l">Fecha</th><th>Interés</th><th>Amortización</th><th>Total</th><th>Acumulado</th></tr></thead><tbody>
     ${(() => { let acc = 0; return r.m.flows.map((f) => { const k = vn / 100, t = f.total * k; acc += t; return `<tr><td class="l">${dt(f.d)}</td><td>US$ ${n(f.int * k)}</td><td>US$ ${n(f.amort * k)}</td><td class="bb">US$ ${n(t)}</td><td class="dim">US$ ${n(acc, 0)}</td></tr>`; }).join(""); })()}</tbody></table></div>
     <div class="note">Suponiendo que se paga todo en término. No incluye comisiones ni impuestos.</div>`;
-  $("cB").onchange = (e) => { D.sel = e.target.value; renderSov(rows); renderCalc(rows); };
+  $("cB").onchange = (e) => { D.sel = e.target.value; draw(); };
   $("cA").onchange = (e) => { D.amt = Math.max(0, +e.target.value || 0); renderCalc(rows); };
 }
 
@@ -89,16 +106,20 @@ function renderUs(J) {
 document.querySelectorAll("#tabs [data-t]").forEach((b) => (b.onclick = () => {
   document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x === b));
   document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("on", p.dataset.p === b.dataset.t));
+  if (b.dataset.t === "prov") $("calcS").append($("calcTile")); else if (b.dataset.t === "usd") $("calcU").append($("calcTile"));
   if (D.J) draw();
 }));
 function draw() {
   const J = D.J, rows = SOV.map(([s, k, name, law]) => { const px = J.sov[s]; const m = px?.c ? metrics(k, px.c) : null; return m ? { s, k, name, law, px, m } : null; }).filter(Boolean).sort((a, b) => a.m.mdur - b.m.mdur);
-  renderKpis(J, rows); renderSov(rows); renderCalc(rows); renderArs(J); renderUs(J);
+  const sub = SUB.map(([s, prov, , , law, gar]) => { const px = J.sub?.[s]; const m = px?.c ? metricsT(SUB_TERMS[s], px.c) : null; return m && m.tir > -5 && m.tir < 60 ? { s, prov, law, gar, px, m } : null; }).filter(Boolean);
+  D.all = [...rows, ...sub];
+  renderKpis(J, rows); renderSov(rows); renderSub(sub, rows); renderCalc(D.all); renderArs(J); renderUs(J);
 }
 mountHelp({
   curve: "Cada punto es un bono: a la derecha, más largo (más duration); arriba, más rinde. La línea punteada es la curva promedio. <b>Arriba de la línea = barato</b> contra sus pares; abajo = caro. Azul = ley Nueva York, amarillo = ley local (suele rendir más por el mayor riesgo legal).",
   sov: "<b>TIR</b>: rendimiento anual si lo tenés hasta el vencimiento y cobrás todo. <b>Duration</b>: cuánto cae el precio (%) si la TIR sube 1 punto; más larga = más riesgo y más ganancia si bajan las tasas. <b>Paridad</b>: precio ÷ valor técnico; debajo de 100 = cotiza con descuento. <b>Rend. corriente</b>: cupón anual ÷ precio. <b>vs curva</b>: cuánto rinde de más (+) o de menos (−) contra la curva promedio.",
   calc: "Cargá cuánto querés invertir y te muestra cuántos nominales comprás y cuánto cobrás en cada fecha (interés + amortización), en dólares.",
+  sub: "Bonos en dólares de provincias y de la Ciudad. Rinden más que la Nación porque suman el riesgo de la provincia. La línea punteada es la curva de los Globales (ley NY): la distancia vertical es la <b>prima</b> que paga cada provincia.",
   lecap: "Cada punto es una letra a tasa fija en pesos. Si la curva sube con el plazo, el mercado espera tasas más altas; si baja, espera que bajen. Compará la TEM con la inflación mensual esperada: si la supera, ganás en términos reales.",
   lecapT: "<b>Lecap</b> (S…) y <b>Boncap</b> (T…): pagan un monto fijo en pesos al vencimiento. <b>TEM</b>: tasa efectiva mensual. <b>TEA</b>: tasa efectiva anual (con capitalización). <b>TNA</b>: tasa nominal anual.",
   ust: "Rendimiento de los bonos del Tesoro de EE.UU. Es la tasa libre de riesgo en dólares: todo lo demás (soberanos argentinos, corporativos) debería rendir más.",
