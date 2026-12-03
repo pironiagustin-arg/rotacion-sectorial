@@ -255,7 +255,26 @@ async function weekView(req, res) {
   return res.status(200).json({ days: out, at: Date.now() });
 }
 
+// GET /api/overview?view=rf -> renta fija: soberanos en dólares (precio MEP de BYMA vía data912), Lecaps/Boncaps
+// (rendimientos de ArgentinaDatos), riesgo país y tasas/ETFs de bonos de EE.UU. (Yahoo). Los cálculos de TIR van en el cliente.
+async function rfView(req, res) {
+  const j = (u) => fetch(u, { headers: { "User-Agent": UA } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const ych = async (s) => { const d = await j(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}?range=1y&interval=1d`); const r = d?.chart?.result?.[0]; const c = (r?.indicators?.adjclose?.[0]?.adjclose || r?.indicators?.quote?.[0]?.close || []).filter((x) => x != null); return r ? { px: r.meta?.regularMarketPrice ?? c.at(-1), y1: c.length > 200 ? (c.at(-1) / c[0] - 1) * 100 : null, m1: c.length > 22 ? (c.at(-1) / c.at(-22) - 1) * 100 : null } : null; };
+  const UST = [["^IRX", "3 meses"], ["^FVX", "5 años"], ["^TNX", "10 años"], ["^TYX", "30 años"]];
+  const ETF = [["SHY", "Tesoro 1-3 años", 1.9], ["IEF", "Tesoro 7-10 años", 7.1], ["TLT", "Tesoro 20+ años", 16], ["TIP", "Tesoro ajustado por inflación", 6.5], ["BND", "Bonos EE.UU. total", 5.8], ["LQD", "Corporativos grado inversión", 8.3], ["HYG", "Corporativos alto rendimiento", 3.2], ["EMB", "Emergentes en dólares", 7]];
+  const [bonds, letras, rp, ...us] = await Promise.all([j("https://data912.com/live/arg_bonds"), j("https://api.argentinadatos.com/v1/finanzas/letras"), j("https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais/ultimo"), ...UST.map(([s]) => ych(s)), ...ETF.map(([s]) => ych(s))]);
+  const px = {}; for (const b of bonds || []) if (/D$/.test(b.symbol)) px[b.symbol.slice(0, -1)] = { c: b.c, chg: b.pct_change, v: b.v };
+  res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=900");
+  return res.status(200).json({
+    sov: px, letras: letras?.letras || [], letrasAt: letras?.fechaActualizacion || null, riesgoPais: rp,
+    ust: UST.map(([s, l], i) => ({ s, l, y: us[i]?.px ?? null, m1: us[i] && us[i].px != null ? null : null })),
+    etf: ETF.map(([s, l, dur], i) => ({ s, l, dur, px: us[UST.length + i]?.px ?? null, y1: us[UST.length + i]?.y1 ?? null, m1: us[UST.length + i]?.m1 ?? null })),
+    at: Date.now(),
+  });
+}
+
 export default async function handler(req, res) {
+  if (req.query?.view === "rf") return rfView(req, res);
   if (req.query?.view === "regime") return regimeView(req, res);
   if (req.query?.view === "countries") return countriesView(req, res);
   if (req.query?.view === "week") return weekView(req, res);

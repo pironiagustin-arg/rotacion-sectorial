@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Renta fija</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/app.css">
+<script src="/js/embed.js"></script>
+<link rel="stylesheet" href="/css/dash.css">
+<style>
+  .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:12px; } @media (max-width:800px) { .kpis { grid-template-columns:1fr 1fr; } }
+  .kpi { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:12px 16px; } .kpi span { font-size:12px; color:var(--dim); display:block; } .kpi b { font-size:24px; font-weight:800; display:block; margin-top:2px; } .kpi small { font-size:11.5px; color:var(--dim); }
+  .tabs { display:inline-flex; border:1px solid var(--border2); border-radius:10px; padding:3px; gap:3px; margin-bottom:12px; } .tabs button { background:none; border:0; color:var(--muted); font:600 13px Inter,sans-serif; padding:7px 16px; border-radius:8px; cursor:pointer; } .tabs button.on { background:var(--accent); color:#fff; }
+  .rt { width:100%; border-collapse:collapse; font-size:13px; } .rt th { font-size:10.5px; color:var(--dim); text-transform:uppercase; letter-spacing:.06em; font-weight:600; padding:8px; border-bottom:1px solid var(--border); text-align:right; white-space:nowrap; } .rt td { padding:9px 8px; border-bottom:1px solid var(--border); text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; } .rt .l { text-align:left; }
+  .rt tr[data-b] { cursor:pointer; } .rt tr[data-b]:hover td { background:rgba(59,130,246,.06); } .rt tr.sel td { background:rgba(59,130,246,.1); }
+  .tk { font-weight:700; } .law { font-size:10.5px; padding:1px 6px; border-radius:5px; margin-left:6px; } .law.NY { background:rgba(59,130,246,.15); color:#93c5fd; } .law.local { background:rgba(234,179,8,.14); color:#fde047; }
+  .bb { font-weight:700; color:var(--text); }
+  .ycurve svg text { fill:var(--dim); font:10.5px Inter,sans-serif; } .ycurve svg text.lb { fill:var(--text); font-weight:600; }
+  .calc { display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap; margin-bottom:12px; } .calc label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  .calc input, .calc select { background:var(--panel2); border:1px solid var(--border2); color:var(--text); border-radius:8px; padding:8px 10px; font:14px Inter,sans-serif; min-width:150px; }
+  .sum { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:12px; } .sum > div { background:var(--panel2); border-radius:10px; padding:9px 12px; } .sum span { font-size:11.5px; color:var(--dim); display:block; } .sum b { font-size:18px; }
+  .ust { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:14px; } .ust > div { background:var(--panel2); border-radius:10px; padding:10px 12px; text-align:center; } .ust span { font-size:12px; color:var(--dim); display:block; } .ust b { font-size:22px; }
+  .pane { display:none; } .pane.on { display:block; }
+  .tw { overflow-x:auto; }
+  .note { font-size:11.5px; color:var(--dim); margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Rotación Sectorial</div>
+  <nav><a href="/">App</a></nav>
+</header>
+<main>
+  <div class="head"><h1>Renta fija</h1><span class="dim2" id="asof"></span></div>
+  <div class="kpis" id="kpis"></div>
+  <div class="tabs" id="tabs"><button data-t="usd" class="on">Soberanos en dólares</button><button data-t="ars">Pesos · Lecaps</button><button data-t="us">EE.UU.</button></div>
+
+  <div class="pane on" data-p="usd">
+    <div class="bento">
+      <section class="tile s12" data-help="curve"><div class="lbl"><span>Curva · TIR vs duration</span></div><div class="ycurve" id="curveUsd"></div></section>
+      <section class="tile s12" data-help="sov"><div class="lbl"><span>Bonos</span></div><div id="sov" class="loading">Cargando…</div></section>
+      <section class="tile s12" data-help="calc"><div class="lbl"><span>Calculadora de flujo</span></div><div id="calc"></div></section>
+    </div>
+  </div>
+  <div class="pane" data-p="ars">
+    <div class="bento">
+      <section class="tile s12" data-help="lecap"><div class="lbl"><span>Curva · tasa mensual vs días</span></div><div class="ycurve" id="curveArs"></div></section>
+      <section class="tile s12" data-help="lecapT"><div class="lbl"><span>Lecaps y Boncaps</span></div><div id="lecaps" class="loading">Cargando…</div></section>
+    </div>
+  </div>
+  <div class="pane" data-p="us">
+    <div class="bento">
+      <section class="tile s12" data-help="ust"><div class="lbl"><span>Tasas del Tesoro</span></div><div id="ust"></div></section>
+      <section class="tile s12" data-help="etf"><div class="lbl"><span>ETFs de bonos</span></div><div id="etf"></div></section>
+    </div>
+  </div>
+</main>
+<script src="/config.js"></script>
+<script type="module" src="/js/rentafija.js"></script>
+</body>
+</html>
