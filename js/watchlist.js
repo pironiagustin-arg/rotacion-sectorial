@@ -9,7 +9,7 @@ import { $, esc, toast, loadLocal, saveLocal, state, initSupabase, loadSnapshots
 
 const KEY = "watchlists_v2", COLS_KEY = "watchlist_cols_v3";
 const DEFAULT_COLS = ["fpe", "peg", "evEbitda", "revG", "roic", "divY"];
-const W = { raw: new Map(), rows: [], updated: null, lists: null, active: null, cols: loadLocal(COLS_KEY, DEFAULT_COLS) };
+const W = { raw: new Map(), rows: [], updated: null, lists: null, active: null, cols: loadLocal(COLS_KEY, DEFAULT_COLS), cmp: new Set(), view: "list" };
 const today = () => new Date().toLocaleDateString("es-AR");
 
 // ---------- Listas (navegador o cuenta) ----------
@@ -55,6 +55,43 @@ function renderLists() {
     `<button class="chip" id="newList">+ Nueva lista</button>`;
 }
 function current() { setTimeout(earn, 0); return W.lists[W.active].map((s) => W.rows.find((r) => r.s === s) || { s, out: true }); }
+// ---------- Comparar (igual que en el Screener) ----------
+const CMP_LINES = () => [
+  { k: "score", l: "Score", d: 0, dir: 1 }, { k: "lynch", l: "Tipo Lynch", txt: true }, { k: "mcap", l: "Market cap", cap: true },
+  ...Object.entries(METRICS).map(([k, m]) => ({ k, l: m.l, f: m.f, d: m.d, dir: m.dir })),
+  { k: "upside", l: "Upside a target analistas", f: "%", dir: 1 }, { k: "fairUp", l: "Upside a tu precio justo", f: "%", dir: 1 },
+];
+// Compara las marcadas; si no marcaste ninguna, toda la lista
+function cmpRows() { const all = current().filter((r) => !r.out); const sel = all.filter((r) => W.cmp.has(r.s)); return sel.length >= 2 ? sel : all; }
+const cellTxt = (ln, v) => (ln.txt ? LYNCH[v] || "—" : ln.cap ? fmtCap(v) : fmt(v, ln.f, ln.d));
+function renderCompare() {
+  const rs = cmpRows();
+  if (rs.length < 2) return `<div class="tablewrap"><div class="empty">Hacen falta al menos 2 acciones para comparar.</div></div>`;
+  const body = CMP_LINES().map((ln) => {
+    const valid = rs.map((r) => r[ln.k]).filter(ok).filter((v) => !(METRICS[ln.k]?.pos && v <= 0));
+    const best = ln.dir ? (ln.dir > 0 ? Math.max(...valid) : Math.min(...valid)) : null;
+    return `<tr><td class="l" ${METRICS[ln.k] ? `title="${esc(METRICS[ln.k].q)}"` : ""}>${ln.l}</td>${rs.map((r) => `<td class="num ${valid.length > 1 && ok(r[ln.k]) && r[ln.k] === best ? "best" : ""}">${cellTxt(ln, r[ln.k])}</td>`).join("")}</tr>`;
+  }).join("");
+  return `<div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap"><button class="btn sm" id="cmpBack">← Volver a la lista</button><button class="btn sm" id="cmpPdf">⤓ PDF de la comparativa</button></div>
+    <div class="tablewrap"><table class="cmp"><thead><tr><th class="l">Métrica</th>${rs.map((r) => `<th><span data-open="${esc(r.s)}" style="cursor:pointer">${esc(r.ced || r.s)}</span>${W.cmp.has(r.s) ? ` <span class="x" data-uncmp="${esc(r.s)}" style="font-size:14px;cursor:pointer" title="Sacar de la comparación">×</span>` : ""}<div class="na" style="font-weight:400">${esc((r.n || "").slice(0, 22))}</div></th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>
+    <div class="na" style="font-size:12px;margin-top:8px">En verde, el mejor valor de cada fila. ${W.cmp.size >= 2 ? "Comparando las que marcaste." : "Comparando toda la lista: marcá las casillas para elegir solo algunas."}</div>`;
+}
+function pdfCompare() {
+  const rs = cmpRows();
+  $("printRoot").innerHTML = `<div class="rp"><h1>Comparativa: ${rs.map((r) => esc(r.ced || r.s)).join(" vs. ")}</h1><div class="sub">Watchlist ${esc(W.active)} · ${today()}</div><table><thead><tr><th class="l">Métrica</th>${rs.map((r) => `<th>${esc(r.ced || r.s)}</th>`).join("")}</tr></thead><tbody>${
+    CMP_LINES().map((ln) => `<tr><td class="l">${ln.l}</td>${rs.map((r) => `<td>${cellTxt(ln, r[ln.k])}</td>`).join("")}</tr>`).join("")}</tbody></table>
+    <h2>Lectura rápida</h2><ul>${rs.map((r) => `<li><b>${esc(r.ced || r.s)}</b>: ${r.why.slice(0, 2).map((w) => esc(w.t)).join("; ") || "sin fortalezas destacadas"}${r.alerts.length ? `. <span class="b">Ojo: ${esc(r.alerts[0].t)}</span>` : ""}</li>`).join("")}</ul>
+    <div class="foot">Fuente: Yahoo Finance. Material de análisis propio, no constituye recomendación de inversión.</div></div>`;
+  const t = document.title; document.title = "Comparativa " + rs.map((r) => r.ced || r.s).join("-");
+  setTimeout(() => { window.print(); document.title = t; }, 60);
+}
+function cmpBar() {
+  const n = W.cmp.size;
+  $("cmpbar").classList.toggle("show", n > 0 && W.view !== "compare");
+  $("cmpTxt").textContent = `${n} para comparar: ${[...W.cmp].slice(0, 5).map((s) => META.get(s)?.[5] || s).join(", ")}${n > 5 ? "…" : ""}`;
+  $("btnCmp").textContent = W.view === "compare" ? "☰ Ver lista" : n >= 2 ? `⇆ Comparar (${n})` : "⇆ Comparar lista";
+}
+
 function render() {
   renderLists();
   const rows = current(), inU = rows.filter((r) => !r.out);
@@ -64,11 +101,14 @@ function render() {
     ["Candidatas", nf(0).format(inU.filter((r) => r.cand).length), "score alto y valuación favorable"],
     ["Con tu tesis", nf(0).format(inU.filter((r) => r.hasThesis).length), "precio justo o notas cargadas"],
   ].map(([l, v, s]) => `<div class="kpi"><div class="l">${l}</div><div class="v num">${v}</div><div class="s">${s}</div></div>`).join("");
+  cmpBar();
   if (!rows.length) { $("view").innerHTML = `<div class="tablewrap"><div class="empty">Lista vacía: agregá un CEDEAR arriba.</div></div>`; return; }
+  if (W.view === "compare") { $("view").innerHTML = renderCompare(); return; }
   const cols = W.cols.filter((k) => METRICS[k]);
-  $("view").innerHTML = `<div class="tablewrap"><table><thead><tr><th class="l">Acción</th><th class="l">Industria</th><th class="l">Tipo</th><th>Precio</th><th>Día</th><th>Mkt cap</th>${cols.map((k) => `<th title="${esc(METRICS[k].q)}">${esc(METRICS[k].l)}</th>`).join("")}<th title="Distancia a tu precio justo">Tu P. justo</th><th>Score</th><th></th></tr></thead><tbody>
-    ${rows.map((r) => r.out ? `<tr class="out"><td class="l"><b>${esc(r.s)}</b><span class="nm">No es un CEDEAR ni cotiza en BYMA</span></td><td colspan="${7 + cols.length}"></td><td><button class="rm" data-rm="${esc(r.s)}" aria-label="Quitar">×</button></td></tr>` : `
+  $("view").innerHTML = `<div class="tablewrap"><table><thead><tr><th class="ck"><input type="checkbox" id="ckAll" title="Marcar todas" ${inU.length && inU.every((r) => W.cmp.has(r.s)) ? "checked" : ""}></th><th class="l">Acción</th><th class="l">Industria</th><th class="l">Tipo</th><th>Precio</th><th>Día</th><th>Mkt cap</th>${cols.map((k) => `<th title="${esc(METRICS[k].q)}">${esc(METRICS[k].l)}</th>`).join("")}<th title="Distancia a tu precio justo">Tu P. justo</th><th>Score</th><th></th></tr></thead><tbody>
+    ${rows.map((r) => r.out ? `<tr class="out"><td></td><td class="l"><b>${esc(r.s)}</b><span class="nm">No es un CEDEAR ni cotiza en BYMA</span></td><td colspan="${7 + cols.length}"></td><td><button class="rm" data-rm="${esc(r.s)}" aria-label="Quitar">×</button></td></tr>` : `
       <tr class="row" data-s="${esc(r.s)}">
+        <td class="ck"><input type="checkbox" class="cmpchk" data-s="${esc(r.s)}" ${W.cmp.has(r.s) ? "checked" : ""} aria-label="Comparar ${esc(r.ced || r.s)}"></td>
         <td class="l"><span class="tk">${esc(r.ced || r.s)}</span> ${r.cand ? '<span class="badge cand">Candidata</span>' : ""}<span class="nm">${esc(r.n)} · ${esc(COUNTRIES[r.c] || r.c)}</span></td>
         <td class="l sec">${esc(PROFILES[r.profile].l)}</td>
         <td class="l">${r.lynch ? `<span class="badge" title="${esc(LYNCH_INFO[r.lynch])}">${LYNCH[r.lynch]}</span>` : "—"}</td>
@@ -80,7 +120,7 @@ function render() {
         <td><span class="score ${scoreCls(r.score)}">${ok(r.score) ? r.score : "—"}</span></td>
         <td><button class="rm" data-rm="${esc(r.s)}" aria-label="Quitar ${esc(r.ced || r.s)}">×</button></td>
       </tr>`).join("")}
-  </tbody></table></div><div class="na" style="font-size:12px;margin-top:8px">Tocá una fila para abrir la ficha. Pasá el mouse sobre un valor para ver su promedio histórico.</div>`;
+  </tbody></table></div><div class="na" style="font-size:12px;margin-top:8px">Tocá una fila para abrir la ficha. Marcá las casillas para compararlas lado a lado. Pasá el mouse sobre un valor para ver su promedio histórico.</div>`;
 }
 
 function openCols() {
@@ -116,15 +156,26 @@ function bind() {
   $("lists").onclick = async (e) => {
     const del = e.target.closest("[data-del]");
     if (del) { e.stopPropagation(); if (!confirm(`¿Borrar la lista "${del.dataset.del}"?`)) return; delete W.lists[del.dataset.del]; W.active = Object.keys(W.lists)[0]; await persist(); return render(); }
-    const b = e.target.closest("[data-list]"); if (b) { W.active = b.dataset.list; await persist(); return render(); }
+    const b = e.target.closest("[data-list]"); if (b) { W.active = b.dataset.list; W.cmp.clear(); W.view = "list"; await persist(); return render(); }
     if (e.target.id === "newList") { const n = prompt("Nombre de la nueva lista:"); if (!n || W.lists[n]) return; W.lists[n] = []; W.active = n; await persist(); render(); }
   };
   $("view").onclick = async (e) => {
+    const ck = e.target.closest(".cmpchk, #ckAll");
+    if (ck) { e.stopPropagation(); const inU = current().filter((r) => !r.out);
+      if (ck.id === "ckAll") inU.forEach((r) => (ck.checked ? W.cmp.add(r.s) : W.cmp.delete(r.s))); else ck.checked ? W.cmp.add(ck.dataset.s) : W.cmp.delete(ck.dataset.s);
+      return render(); }
+    if (e.target.id === "cmpBack") { W.view = "list"; return render(); }
+    if (e.target.id === "cmpPdf") return pdfCompare();
+    const un = e.target.closest("[data-uncmp]"); if (un) { W.cmp.delete(un.dataset.uncmp); return render(); }
+    const op = e.target.closest("[data-open]"); if (op) { location.href = "/empresa.html?s=" + encodeURIComponent(op.dataset.open); return; }
     const rm = e.target.closest("[data-rm]");
     if (rm) { e.stopPropagation(); W.lists[W.active] = W.lists[W.active].filter((s) => s !== rm.dataset.rm); await persist(); return render(); }
     const tr = e.target.closest("tr.row"); if (tr) location.href = "/empresa.html?s=" + encodeURIComponent(tr.dataset.s);
   };
-  $("btnCols").onclick = openCols; $("btnPdf").onclick = pdf;
+  $("btnCols").onclick = openCols; $("btnPdf").onclick = () => (W.view === "compare" ? pdfCompare() : pdf());
+  $("btnCmp").onclick = () => { W.view = W.view === "compare" ? "list" : "compare"; render(); };
+  $("cmpGo").onclick = () => { W.view = "compare"; render(); };
+  $("cmpClear").onclick = () => { W.cmp.clear(); render(); };
   $("overlay").onclick = closeModal;
   $("modal").onclick = (e) => {
     if (e.target.id === "cClose") return closeModal();

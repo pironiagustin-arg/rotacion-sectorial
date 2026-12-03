@@ -8,6 +8,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/app.css">
 <style>
+  .ck { width:28px; } .ck input { cursor:pointer; }
   .lists { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
   .lists .chip .x { margin-left:6px; opacity:.6; } .lists .chip .x:hover { opacity:1; }
   .addrow { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
@@ -38,6 +39,7 @@
       <div class="status"><span class="dot" id="dot"></span><span id="statusTxt">Cargando…</span></div>
     </div>
     <div class="actions">
+      <button class="btn" id="btnCmp">⇆ Comparar</button>
       <button class="btn" id="btnCols">⚙ Columnas</button>
       <button class="btn" id="btnPdf">⤓ PDF de la lista</button>
     </div>
@@ -54,6 +56,7 @@
 </main>
 <div class="overlay" id="overlay"></div>
 <div class="modal" id="modal"></div>
+<div class="cmpbar" id="cmpbar"><span id="cmpTxt"></span><button class="btn sm primary" id="cmpGo">Comparar</button><button class="btn sm" id="cmpClear">Limpiar</button></div>
 <div id="printRoot"></div>
 <script src="/js/embed.js"></script>
 <script src="/config.js"></script>
