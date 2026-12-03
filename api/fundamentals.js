@@ -223,6 +223,7 @@ async function yahooSummary(symbol) {
       forwardPE: raw(sd.forwardPE) ?? raw(ks.forwardPE),
       trailingPE: raw(sd.trailingPE),
       peg: raw(ks.pegRatio),
+      beta: raw(sd.beta) ?? raw(ks.beta),
       dividendYield: raw(sd.dividendYield) ?? raw(sd.trailingAnnualDividendYield),
       payoutRatio: raw(sd.payoutRatio),
       forwardEps: raw(ks.forwardEps),

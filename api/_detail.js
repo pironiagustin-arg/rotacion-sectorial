@@ -15,6 +15,8 @@ const FLOWS = {
   rev: ["TotalRevenue", "revenue"], ni: ["NetIncome", "netIncome"], fcf: ["FreeCashFlow", "fcf"], ocf: ["OperatingCashFlow", "operatingCashFlow"],
   ebitda: ["EBITDA", "ebitda"], ebit: ["EBIT", "operatingIncome"], opInc: ["OperatingIncome", "operatingIncome"], gp: ["GrossProfit", "grossProfit"],
   sbc: ["StockBasedCompensation", null],
+  // dinero devuelto al accionista (Yahoo los informa en negativo: salidas de caja)
+  div: ["CashDividendsPaid", null], buyb: ["RepurchaseOfCapitalStock", null], iss: ["IssuanceOfCapitalStock", null],
 };
 const STOCKS = {
   debt: ["TotalDebt", "totalDebt"], cash: ["CashCashEquivalentsAndShortTermInvestments", "cashBalance"], cash2: ["CashAndCashEquivalents", null],
@@ -117,7 +119,7 @@ export async function buildDetail({ symbol, m, daily, summary, base, secShares, 
   const sharesAt = (t) => interp(bal.shares, t) ?? sharesNow; // antes del primer dato de Yahoo: el más viejo conocido
 
   // ── múltiplos diarios ──
-  const M = { per: [], peg: [], ps: [], pfcf: [], pocf: [], pop: [], evebitda: [], evebit: [] };
+  const M = { per: [], peg: [], ps: [], pfcf: [], pocf: [], pop: [], evebitda: [], evebit: [], fcfy: [], shy: [], divy: [] };
   const pos = (n, d) => { if (n == null || d == null || d <= 0) return null; const v = n / d; return v > 0 && v < 1000 ? rd(v, 2) : null; };
   const ebitAt = (t) => interp(ttm.ebit.length ? ttm.ebit : ttm.opInc, t, true);
   const isBank = /financial/i.test(summary?.sector || "") && /bank|insurance|capital markets|credit/i.test(summary?.industry || "");
@@ -127,6 +129,11 @@ export async function buildDetail({ symbol, m, daily, summary, base, secShares, 
     const g = (k) => interp(ttm[k], t, true);
     M.per.push(pos(mcap, g("ni"))); M.ps.push(pos(mcap, g("rev"))); M.pfcf.push(pos(mcap, g("fcf"))); M.pocf.push(pos(mcap, g("ocf")));
     M.pop.push(pos(mcap, g("opInc")));
+    // rendimientos (más alto = más barata): FCF yield y shareholder yield = (dividendos + recompras − emisiones) / capitalización
+    const fcf = g("fcf"), dv = Math.abs(g("div") ?? 0), bb = Math.abs(g("buyb") ?? 0), is = Math.abs(g("iss") ?? 0);
+    M.fcfy.push(mcap && fcf != null && !isBank ? rd(Math.max(-30, Math.min(30, (fcf / mcap) * 100)), 2) : null);
+    M.shy.push(mcap && (ttm.div.length || ttm.buyb.length) ? rd(Math.max(-20, Math.min(30, ((dv + bb - is) / mcap) * 100)), 2) : null);
+    M.divy.push(mcap ? rd((dv / mcap) * 100, 2) : null);
     // en bancos la deuda y la caja son el negocio: VE y flujo de caja no tienen sentido
     M.evebitda.push(isBank ? null : pos(ev, g("ebitda"))); M.evebit.push(isBank ? null : pos(ev, ebitAt(t)));
     if (isBank) { M.pfcf[i] = null; M.pocf[i] = null; }
@@ -139,6 +146,8 @@ export async function buildDetail({ symbol, m, daily, summary, base, secShares, 
     const g = e1 > 0 && e0 > 0 ? (Math.pow(e1 / e0, 1 / 3) - 1) * 100 : null;
     const v = pe != null && g > 0 ? pe / g : null;
     M.peg.push(v != null && v < 10 ? rd(v, 3) : null);
+    if (!M.gy) M.gy = [];
+    M.gy.push(g != null && g > -5 && g < 35 && M.divy[i] != null ? rd(g + M.divy[i], 2) : null);
   });
 
   // ── tabla de crecimiento y valoración ──
@@ -200,6 +209,14 @@ export async function buildDetail({ symbol, m, daily, summary, base, secShares, 
     });
   };
 
+  // ROIC diario (escalonado por trimestre) y costo de capital (WACC aproximado: CAPM con tasa libre 4,3% y prima 5%;
+  // deuda a tasa libre + 2% después de impuestos, ponderado por capitalización y deuda)
+  const qs = business(Q, true).filter((r) => r.roic != null).map((r) => [r.t, r.roic]);
+  M.roic = dates.map((t) => { let v = null; for (const [qt, r] of qs) { if (qt <= t) v = r; else break; } return v; });
+  const beta = summary?.beta != null && summary.beta > 0 ? Math.min(3, Math.max(0.6, summary.beta)) : 1, ke = 4.3 + beta * 5; // beta mínima 0,6: nadie presta a una acción a casi la tasa libre
+  const debtNow = bal.debt.at(-1)?.[1] ?? 0, Ew = mcapNow && mcapNow + debtNow > 0 ? mcapNow / (mcapNow + debtNow) : 1;
+  const wacc = isBank ? null : rd(Ew * ke + (1 - Ew) * (4.3 + 2) * (1 - 0.21), 1);
+
   // PEG proyectado (fórmula clásica): PER actual ÷ crecimiento esperado del BPA en % (promedio compuesto
   // del consenso para el año fiscal en curso y el siguiente; Yahoo ya no publica el estimado a 5 años)
   const gs = (summary?.est || []).map((x) => x.epsG).filter((g) => g != null && g > -100);
@@ -224,7 +241,7 @@ export async function buildDetail({ symbol, m, daily, summary, base, secShares, 
       name: summary?.longName || base.name, sector: summary?.sector, industry: summary?.industry, website: summary?.website,
       price: rd(price, 2), chg: summary?.changePct != null ? rd(summary.changePct * 100, 2) : null, mcap: mcapNow,
       fpe: rd(summary?.ntmEps > 0 ? price / summary.ntmEps : summary?.forwardPE, 1), fpeSrc: summary?.ntmEps > 0 ? "ntm" : "yahoo", // NTM = mezcla del año fiscal en curso y el siguiente, como Koyfin currency: base.currency,
-      pegFwd, gProj: rd(gProj, 1), perNow: rd(perNow, 1),
+      pegFwd, gProj: rd(gProj, 1), perNow: rd(perNow, 1), beta: summary?.beta != null ? rd(summary.beta, 2) : null, wacc,
       divY: summary?.dividendYield != null ? rd(summary.dividendYield * 100, 2) : null, payout: summary?.payoutRatio != null ? rd(summary.payoutRatio * 100, 1) : null,
     },
     table,

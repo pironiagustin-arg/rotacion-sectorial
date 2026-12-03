@@ -21,6 +21,10 @@ const F = {
 };
 
 const HELP = {
+  gy: 'EPS + Dividendo (Peter Lynch): crecimiento anual del BPA + rendimiento por dividendo. Es el retorno anual que da la acción si el múltiplo se mantiene. La línea es el histórico (crecimiento del BPA de los 3 años previos + dividendo de ese momento).',
+  fcfy: 'FCF yield = flujo de caja libre de los últimos 12 meses ÷ capitalización. Es la "rentabilidad en caja" que genera la empresa sobre lo que pagás: la inversa del P/FCF.',
+  shy: 'Shareholder yield = (dividendos + recompras de acciones − acciones emitidas) de los últimos 12 meses ÷ capitalización. Lo que la empresa le devuelve en efectivo a sus accionistas.',
+  roic: 'ROIC = ganancia operativa después de impuestos ÷ capital invertido (patrimonio + deuda − caja). La línea punteada es el costo de capital (WACC aproximado según su beta): si el ROIC está arriba, cada dólar que reinvierte crea valor.',
   price: 'Precio de cierre diario.',
   epsprice: 'Variación % del BPA de los últimos 12 meses y del precio desde el inicio del rango elegido. Si el precio corre más que las ganancias, el PER sube (se encarece); si corre menos, se abarata.',
   dd: 'Drawdown: cuánto está el precio por debajo de su máximo previo.',
@@ -42,6 +46,10 @@ const HELP = {
 
 // ── Guía al tocar "?": qué es, cuándo es bueno o malo, y qué le está pasando a esta acción ──
 const GUIDE = {
+  gy: { good: "Más de 12% = atractivo: el crecimiento más el dividendo pagan bien.", bad: "Menos de 8% = poco para el riesgo de una acción (los bonos rinden cerca).", trap: "Sirve para empresas estables (slow growers y stalwarts). En cíclicas o empresas que salen de pérdidas el crecimiento del BPA es engañoso.", dir: 1 },
+  fcfy: { good: "Más alto = más barata: más de 5% es atractivo, más de 8% muy barata.", bad: "Menos de 2% o negativo = cara o quema caja.", trap: "Baja cuando la empresa invierte fuerte (capex): mirá si es inversión para crecer.", dir: 1 },
+  shy: { good: "Más alto = devuelve mucha caja: más de 4% es generoso.", bad: "Negativo = emite más acciones de las que recompra (diluye).", trap: "Recompras con deuda o a precios muy altos no crean valor.", dir: 1 },
+  roic: { good: "ROIC por encima del costo de capital = crea valor al reinvertir. Más de 15% es excelente.", bad: "ROIC por debajo del costo de capital = cada dólar reinvertido destruye valor, aunque crezca.", trap: "No aplica a bancos y aseguradoras.", dir: 1 },
   price: { good: "Sube = el mercado paga más por la empresa.", bad: "Baja sostenida sin que caigan las ganancias = puede abaratarse.", dir: 0 },
   epsprice: { good: "Ganancias subiendo más que el precio = la acción se abarata con fundamentos (potencial atraso).", bad: "Precio subiendo mucho más que las ganancias = la suba es por expectativa; más riesgo si las ganancias no acompañan.", trap: "Con ganancias de pico de ciclo, que el precio quede atrás puede ser el mercado anticipando la caída.", dir: 0 },
   per: { good: "Más bajo = más barata por cada dólar de ganancia.", bad: "Más alto = el mercado ya paga mucho crecimiento futuro.", trap: "Ojo: un PER bajo en una cíclica en el pico (ej. memorias, petroleras) suele ser una trampa: las ganancias están infladas y van a caer.", dir: -1 },
@@ -118,6 +126,13 @@ function readVal(k) {
   if (k === "epsprice") { const e = epsVsPrice(j0); return e.gap == null ? "" : `En ${VRANGE} el BPA ${e.eL >= 0 ? "subió" : "bajó"} ${nf(Math.abs(e.eL), 0)}% y el precio ${e.pL >= 0 ? "subió" : "bajó"} ${nf(Math.abs(e.pL), 0)}%: ${Math.abs(e.gap) < 5 ? "el precio acompaña a las ganancias" : e.gap > 0 ? `<b class="neg">el precio se adelantó ${nf(e.gap, 0)} puntos</b>, por eso el PER subió` : `<b class="pos">el precio quedó ${nf(-e.gap, 0)} puntos atrás de las ganancias</b>, por eso el PER bajó`}.`; }
   if (k === "price") return `En ${VRANGE} ${now >= arr[0] ? "subió" : "bajó"} ${nf(Math.abs(pct(now, arr[0])), 1)}%; está ${nf(Math.abs(pct(now, hi)), 1)}% debajo del máximo del período.`;
   const d = pct(now, avg), pos = hi > lo ? ((now - lo) / (hi - lo)) * 100 : 50, fx = VAL[k][1];
+  if (INV.has(k)) {
+    const o = [`Hoy ${fx(now)} contra un promedio de ${fx(avg)} en ${VRANGE}: <b class="${d > 5 ? "pos" : d < -5 ? "neg" : "mid"}">${Math.abs(d) < 5 ? "en su promedio" : d > 0 ? "más alto que su promedio (mejor)" : "más bajo que su promedio (peor)"}</b>.`];
+    if (k === "roic" && D.head.wacc != null) o.push(now > D.head.wacc ? `Está <b class="pos">${nf(now - D.head.wacc, 1)} puntos sobre su costo de capital</b> (${nf(D.head.wacc, 1)}%): crea valor.` : `Está <b class="neg">debajo de su costo de capital</b> (${nf(D.head.wacc, 1)}%): reinvertir no crea valor.`);
+    if (k === "fcfy") o.push(now >= 5 ? "Más de 5%: rendimiento en caja atractivo." : now < 2 ? "Menos de 2%: cara contra la caja que genera." : "Entre 2% y 5%: razonable.");
+    if (k === "gy") { const L = lynchNow(); if (L && !L.na) o.push(`Con el crecimiento esperado por analistas: ${nf(L.g, 1)}% + ${nf(L.y, 1)}% de dividendo = <b>${nf(L.tot, 1)}% anual</b>.`); }
+    return o.join(" ");
+  }
   const out = [`Hoy ${fx(now)} contra un promedio de ${fx(avg)} en ${VRANGE}: <b class="${d < -5 ? "pos" : d > 5 ? "neg" : "mid"}">${Math.abs(d) < 5 ? "en su promedio" : d < 0 ? `${nf(-d, 0)}% más barata que su promedio` : `${nf(d, 0)}% más cara que su promedio`}</b>${pos < 15 ? ", cerca del piso del período" : pos > 85 ? ", cerca del techo del período" : ""}.`];
   if (k === "per" && d < -15) { const q = D.quarters.slice(-5).filter((r) => r.ni != null); if (q.length >= 5 && pct(q.at(-1).ni, q[0].ni) > 40) out.push(`Pero el beneficio creció ${nf(pct(q.at(-1).ni, q[0].ni), 0)}% en un año: parte del abaratamiento viene de ganancias muy altas; confirmá que sean sostenibles.`); }
   if (k === "peg" && D.head.pegFwd != null) out.push(`Con el crecimiento esperado por analistas da ${nf(D.head.pegFwd, 2)}: ${D.head.pegFwd < 1 ? "barata para lo que se espera que crezca" : D.head.pegFwd <= 2 ? "razonable" : "cara para lo que se espera que crezca"}.`);
@@ -201,7 +216,6 @@ function render() {
           <h4 class="kf-h">Crecimiento y valoración</h4>
           <div class="kf-tw"><table class="kf-tbl"><thead><tr><th class="l"></th>${t.cols.map((c, i) => `<th class="${i === iCur + 1 ? "sep" : ""}">${esc(c)}</th>`).join("")}</tr></thead>
           <tbody>${t.rows.map((r) => `<tr><td class="l">${esc(r.k)}</td>${r.v.map((v, i) => cell(r, v, i)).join("")}</tr>`).join("")}</tbody></table></div>
-          ${lynchBox()}
           <div class="kf-note">10A/5A/3A: crecimiento anual compuesto · PER y P/V: mediana del período${nEst ? " · e = estimación de analistas (AF = año fiscal)" : ""} · ${esc(D.source)}</div>
         </div>
       ${techCard()}
@@ -227,16 +241,17 @@ function render() {
 
 // Score técnico (0-100): tendencia 20 + fuerza relativa vs S&P 25 + contracción de volatilidad 35 + setup 20
 // ---------- Retorno estilo Lynch: crecimiento del BPA + dividendo (clave para slow growers y stalwarts) ----------
-function lynchBox() {
+function lynchNow() {
   const h = D.head, epsRow = D.table.rows.find((r) => r.k === "BPA");
-  const g = h.gProj != null && h.gProj > -50 ? h.gProj : epsRow?.v?.[1] ?? null, gSrc = h.gProj != null ? "esperado por analistas (2 años)" : "histórico 5 años";
-  const y = h.divY || 0; if (g == null) return "";
-  // Solo tiene sentido con crecimiento estable: si el BPA viene de pérdidas o crece más de 35%, la suma no dice nada
-  if (g > 35 || g < -5) return `<div class="kf-ly"><p>Retorno estilo Lynch (crecimiento del BPA + dividendo): <b>no aplica</b> acá porque el crecimiento esperado del BPA (${nf(g, 0)}%) es extremo o viene de pérdidas. Sirve para empresas estables (slow growers y stalwarts).</p></div>`;
-  const tot = g + y, per = h.perNow ?? h.fpe, pegy = per > 0 && tot > 0 ? per / tot : null;
-  const col = tot >= 12 ? "pos" : tot >= 8 ? "mid" : "neg";
-  return `<div class="kf-ly"><div><span>Crec. BPA</span><b>${nf(g, 1)}%</b><small>${gSrc}</small></div><i>+</i><div><span>Dividendo</span><b>${nf(y, 1)}%</b></div><i>=</i><div><span>Retorno anual esperado</span><b class="${col}">${nf(tot, 1)}%</b></div>${pegy != null ? `<div title="PER dividido (crecimiento + dividendo). Menos de 1 = barata para lo que rinde; más de 2 = cara"><span>PEGY</span><b class="${pegy < 1 ? "pos" : pegy <= 2 ? "mid" : "neg"}">${nf(pegy, 2)}</b></div>` : ""}
-    <p>Lynch: para empresas lentas o maduras (slow growers, stalwarts) lo que importa es cuánto rinde por año sumando crecimiento y dividendo. <b>Más de 12%</b> es atractivo, <b>menos de 8%</b> es poco para una acción. PEGY = PER ÷ (crecimiento + dividendo): menos de 1, barata.</p></div>`;
+  const g = h.gProj != null && h.gProj > -50 ? h.gProj : epsRow?.v?.[1] ?? null; if (g == null) return null;
+  const y = h.divY || 0, per = h.perNow ?? h.fpe;
+  return { g, y, tot: g + y, pegy: per > 0 && g + y > 0 ? per / (g + y) : null, src: h.gProj != null ? "esperado 2 años" : "histórico 5 años", na: g > 35 || g < -5 };
+}
+function lynchBox() {
+  const L = lynchNow(); if (!L) return "";
+  if (L.na) return `<div class="kf-mut" style="font-size:12px;margin:2px 0 6px">Hoy no aplica: el crecimiento esperado del BPA (${nf(L.g, 0)}%) es extremo o viene de pérdidas. Sirve para empresas estables.</div>`;
+  const col = L.tot >= 12 ? "pos" : L.tot >= 8 ? "mid" : "neg";
+  return `<div class="kf-ly"><div><span>Crec. BPA</span><b>${nf(L.g, 1)}%</b><small>${L.src}</small></div><i>+</i><div><span>Dividendo</span><b>${nf(L.y, 1)}%</b></div><i>=</i><div><span>Retorno anual</span><b class="${col}">${nf(L.tot, 1)}%</b></div>${L.pegy != null ? `<div title="PER ÷ (crecimiento + dividendo). Menos de 1 = barata; más de 2 = cara"><span>PEGY</span><b class="${L.pegy < 1 ? "pos" : L.pegy <= 2 ? "mid" : "neg"}">${nf(L.pegy, 2)}</b></div>` : ""}</div>`;
 }
 
 // ---------- Compras de directivos (Form 4, solo compras en el mercado; las ventas no se muestran) ----------
@@ -317,9 +332,10 @@ function renderBody() {
   const avgTog = `<label class="kf-tog"><input type="checkbox" id="kfAvg" ${SHOW_AVG ? "checked" : ""}><i></i>Promedio del período</label>`;
   if (VIEW === "val") {
     ctrl.innerHTML = seg(["YTD", "1M", "6M", "1A", "2A", "3A", "5A"].map((k) => [k, k]), VRANGE, "vr") + avgTog;
-    const cards = [["price", "Precio de la acción"], ["epsprice", "BPA vs precio"], ["per", "PER"], ["peg", "PEG"], ["ps", "Precio / ventas"], ["pfcf", "Precio / flujo de caja libre"], ["pocf", "Precio / flujo de caja operativo"], ["pop", "Precio / resultado operativo"], ["evebitda", "VE / EBITDA"], ["evebit", "VE / EBIT"]]
-      .filter(([k]) => k === "price" || (k === "epsprice" ? D.mult.per.some((v) => v != null) : (D.mult[k] || []).some((v) => v != null)));
-    grid.innerHTML = cards.map(([k, l]) => card(k, l)).join("") + (cards.length < 10 ? `<div class="kf-card kf-miss">Sin datos para ${10 - cards.length} múltiplo(s): no aplican a este tipo de empresa (ej. bancos) o no hay estados contables.</div>` : "");
+    const cards = [["price", "Precio de la acción"], ["epsprice", "BPA vs precio"], ["per", "PER"], ["peg", "PEG"], ["ps", "Precio / ventas"], ["pfcf", "Precio / flujo de caja libre"], ["pocf", "Precio / flujo de caja operativo"], ["pop", "Precio / resultado operativo"], ["evebitda", "VE / EBITDA"], ["evebit", "VE / EBIT"], ["fcfy", "FCF yield"], ["shy", "Shareholder yield"], ["roic", "ROIC vs costo de capital"], ["gy", "EPS + Dividendo"]];
+    const has = cards.filter(([k]) => k === "price" || (k === "epsprice" ? D.mult.per.some((v) => v != null) : k === "gy" ? lynchNow() || (D.mult.gy || []).some((v) => v != null) : (D.mult[k] || []).some((v) => v != null)));
+    const miss = cards.length - has.length;
+    grid.innerHTML = has.map(([k, l]) => card(k, l)).join("") + (miss ? `<div class="kf-card kf-miss">Sin datos para ${miss} indicador(es): no aplican a este tipo de empresa (ej. bancos) o no hay estados contables.</div>` : "");
     ctrl.querySelectorAll("[data-vr]").forEach((b) => (b.onclick = () => { VRANGE = b.dataset.vr; renderBody(); }));
   } else {
     const all = PERIOD === "q" ? D.quarters : D.years, n = PERIOD === "q" ? NQ : NY;
@@ -336,7 +352,7 @@ function renderBody() {
 }
 
 const pegNote = () => { const h = D.head; return h.pegFwd != null ? `<div class="kf-peg">Proyectado hoy: <b>${nf(h.pegFwd, 2)}</b> <span>= PER ${nf(h.perNow, 1)} ÷ crec. esperado ${nf(h.gProj, 1)}%</span></div>` : ""; };
-const card = (k, title, legend) => `<div class="kf-card kf-ch"><button class="kf-q" data-q="${k}" aria-label="Cómo leer ${esc(title)}">?</button><h5>${esc(title)}${k === "peg" ? ' <span class="kf-mut">(histórico, crec. real 3 años)</span>' : ""}</h5>${k === "peg" ? pegNote() : ""}${k === "epsprice" ? '<div class="kf-leg"><span><i style="background:#22c55e"></i>BPA 12 meses</span><span><i style="background:#3b82f6"></i>Precio</span></div><div class="kf-peg" id="kfEPl"></div>' : ""}
+const card = (k, title, legend) => `<div class="kf-card kf-ch"><button class="kf-q" data-q="${k}" aria-label="Cómo leer ${esc(title)}">?</button><h5>${esc(title)}${k === "peg" ? ' <span class="kf-mut">(histórico, crec. real 3 años)</span>' : ""}</h5>${k === "peg" ? pegNote() : ""}${k === "gy" ? lynchBox() : ""}${k === "roic" && D.head.wacc != null ? `<div class="kf-leg"><span><i style="background:#60a5fa"></i>ROIC</span><span><i style="background:#f59e0b"></i>Costo de capital ${nf(D.head.wacc, 1)}%${D.head.beta != null ? ` (beta ${nf(D.head.beta, 2)})` : ""}</span></div>` : ""}${k === "epsprice" ? '<div class="kf-leg"><span><i style="background:#22c55e"></i>BPA 12 meses</span><span><i style="background:#3b82f6"></i>Precio</span></div><div class="kf-peg" id="kfEPl"></div>' : ""}
   ${legend ? `<div class="kf-leg">${legend.map((s) => `<span><i style="background:${s.c}"></i>${esc(s.n)}</span>`).join("")}</div>` : ""}<div class="fc" data-c="${k}"></div></div>`;
 
 const BIZ = [
@@ -354,7 +370,8 @@ const BIZ = [
   { id: 'liq', title: 'Liquidez corriente y deuda / patrimonio', kind: 'lines', fmt: F.ratio, series: [{ k: 'cur', n: 'Liquidez corriente', c: '#eab308' }, { k: 'de', n: 'Deuda / patrimonio', c: '#ef4444' }] },
 ];
 // Fila "hoy vs promedio": cuánto se aleja cada múltiplo de su promedio en la temporalidad elegida
-const DIFF = [["per", "PER"], ["peg", "PEG"], ["ps", "P / ventas"], ["pfcf", "P / FCF"], ["pocf", "P / flujo operativo"], ["pop", "P / resultado op."], ["evebitda", "VE / EBITDA"], ["evebit", "VE / EBIT"]];
+const INV = new Set(["fcfy", "shy", "roic", "gy"]); // más alto = mejor/más barata
+const DIFF = [["fcfy", "FCF yield"], ["shy", "Shareholder yield"], ["per", "PER"], ["peg", "PEG"], ["ps", "P / ventas"], ["pfcf", "P / FCF"], ["pocf", "P / flujo operativo"], ["pop", "P / resultado op."], ["evebitda", "VE / EBITDA"], ["evebit", "VE / EBIT"]];
 function diffRow(j0) {
   const tiles = DIFF.map(([k, l]) => {
     const fx = VAL[k]?.[1] || F.x;
@@ -362,11 +379,11 @@ function diffRow(j0) {
     if (v.length < 5) return "";
     const now = v.at(-1), avg = v.reduce((a, b) => a + b, 0) / v.length, lo = Math.min(...v), hi = Math.max(...v);
     const d = (now / avg - 1) * 100, pos = (x) => (hi > lo ? ((x - lo) / (hi - lo)) * 100 : 50);
-    const cls = Math.abs(d) < 5 ? "eq" : d < 0 ? "cheap" : "exp";
+    const dd2 = INV.has(k) ? -d : d, cls = Math.abs(d) < 5 ? "eq" : dd2 < 0 ? "cheap" : "exp";
     return `<div class="kf-dt ${cls}">
       <div class="kf-dl">${esc(l)}</div>
       <div class="kf-dd">${d > 0 ? "+" : ""}${nf(d, 1)}%</div>
-      <div class="kf-ds">${cls === "eq" ? "En su promedio" : d < 0 ? "Debajo del promedio" : "Encima del promedio"}</div>
+      <div class="kf-ds">${cls === "eq" ? "En su promedio" : d < 0 ? "Debajo del promedio" : "Encima del promedio"}${INV.has(k) && cls !== "eq" ? (cls === "cheap" ? " · más barata" : " · más cara") : ""}</div>
       <div class="kf-dv"><span>Hoy <b>${fx(now)}</b></span><span>Prom. <b>${fx(avg)}</b></span></div>
       ${k === "peg" && D.head.pegFwd != null ? `<div class="kf-dv"><span>Proyectado <b>${nf(D.head.pegFwd, 2)}</b></span><span>crec. esp. <b>${nf(D.head.gProj, 0)}%</b></span></div>` : ""}
       <div class="kf-rg" title="Rango del período: ${fx(lo)} a ${fx(hi)}"><i class="a" style="left:${pos(avg)}%"></i><i class="n" style="left:${pos(now)}%"></i></div>
@@ -376,7 +393,7 @@ function diffRow(j0) {
   return tiles ? `<div class="kf-card kf-diff"><h5>Hoy vs promedio del período <span class="kf-mut">(${VRANGE} · verde = más barata que su promedio, rojo = más cara)</span></h5><div class="kf-drow">${tiles}</div></div>` : "";
 }
 
-const VAL = { price: ['#3b82f6', F.px], per: ['#f59e0b', F.x], peg: ['#facc15', F.x2], ps: ['#a78bfa', F.x], pfcf: ['#14b8a6', F.x], pocf: ['#38bdf8', F.x], pop: ['#f59e0b', F.x], evebitda: ['#f472b6', F.x], evebit: ['#f87171', F.x] };
+const VAL = { gy: ['#22c55e', F.pct], fcfy: ['#14b8a6', F.pct], shy: ['#a3e635', F.pct], roic: ['#60a5fa', F.pct], price: ['#3b82f6', F.px], per: ['#f59e0b', F.x], peg: ['#facc15', F.x2], ps: ['#a78bfa', F.x], pfcf: ['#14b8a6', F.x], pocf: ['#38bdf8', F.x], pop: ['#f59e0b', F.x], evebitda: ['#f472b6', F.x], evebit: ['#f87171', F.x] };
 
 
 function drawAll() {
@@ -396,7 +413,9 @@ function drawAll() {
     const j0 = cutoff(P.d, VRANGE), x = P.d.slice(j0);
     for (const k of Object.keys(VAL)) {
       const box = q(`.fc[data-c="${k}"]`); if (!box) continue;
-      draw(box, { kind: "line", x, y: (k === "price" ? P.c : D.mult[k] || []).slice(j0), color: VAL[k][0], fmt: VAL[k][1], avg: SHOW_AVG, avgFmt: VAL[k][1] });
+      const ys = (k === "price" ? P.c : D.mult[k] || []).slice(j0);
+      if (k === "gy" && !ys.some((v) => v != null)) { box.innerHTML = '<div class="kf-mut kf-nod">Sin historia con crecimiento estable</div>'; continue; }
+      draw(box, { kind: "line", x, y: ys, color: VAL[k][0], fmt: VAL[k][1], avg: SHOW_AVG && k !== "roic", avgFmt: VAL[k][1], h: k === "gy" ? 120 : undefined, hl: k === "roic" && D.head.wacc != null ? [{ v: D.head.wacc, c: "#f59e0b", t: "Costo de capital", force: true }] : undefined });
     }
     const eb = q('.fc[data-c="epsprice"]');
     if (eb) { const ep = epsVsPrice(j0); draw(eb, { kind: "line", x, series: [{ v: ep.eps, c: "#22c55e", n: "BPA 12m" }, { v: ep.px, c: "#3b82f6", n: "Precio" }], fmt: (v) => (v > 0 ? "+" : "") + nf(v, 0) + "%", avg: false });
@@ -452,7 +471,7 @@ function draw(box, sp) {
   const W = Math.max(240, box.clientWidth), H = sp.h || 150, L = 8, R = 50, T = 10, B = 22;
   const series = sp.kind === 'line' && !sp.series ? [{ v: sp.y, c: sp.color, n: '' }] : sp.series.filter((s) => s.v.some((v) => v != null));
   const all = series.flatMap((s) => s.v).filter((v) => v != null && isFinite(v));
-  if (sp.hl && all.length) { const a0 = Math.min(...all), a1 = Math.max(...all), sp2 = a1 - a0; sp.hl = sp.hl.filter((h) => h.v > a0 - sp2 * 0.6 && h.v < a1 + sp2 * 0.6); all.push(...sp.hl.map((h) => h.v)); }
+  if (sp.hl && all.length) { const a0 = Math.min(...all), a1 = Math.max(...all), sp2 = a1 - a0; sp.hl = sp.hl.filter((h) => h.force || (h.v > a0 - sp2 * 0.6 && h.v < a1 + sp2 * 0.6)); all.push(...sp.hl.map((h) => h.v)); }
   if (!all.length) { box.innerHTML = '<div class="kf-mut kf-nod">Sin datos en este rango</div>'; return; }
   let lo = Math.min(...all), hi = Math.max(...all);
   if (sp.kind === 'bar') { lo = Math.min(0, lo); hi = Math.max(0, hi); }
